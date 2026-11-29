@@ -37,7 +37,7 @@ class Client:
                 else:
                     response = session.get(self.base_url + path, **kwargs)
         except requests.exceptions.SSLError:
-            raise ApiError('Nie udało się potwierdzić tożsamości serwera. Zaimportuj aktualny plik połączenia otrzymany od administratora i sprawdź datę komputera.')
+            raise ApiError('Nie udało się potwierdzić tożsamości serwera. Sprawdź datę komputera i połącz się ponownie z właściwym serwerem.')
         except requests.RequestException:
             raise ApiError('Brak połączenia z serwerem. Sprawdź sieć i czy laptop serwera nadal działa. Zapisane dane pozostają na serwerze; odśwież widok przed ponowieniem operacji.')
         if not 200 <= response.status_code < 300:

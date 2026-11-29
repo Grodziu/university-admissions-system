@@ -29,7 +29,7 @@ from .domain import RuleError, number
 from .identity import demo_pesel
 from .models import *
 from .policies import BONUS_CATALOG, STATUS_HELP, OATH_TEXT
-from .version import VERSION
+from .version import INSTITUTION_ID, VERSION
 
 
 class LoginThrottle(AnonRateThrottle):
@@ -57,7 +57,7 @@ def user_data(user):
 @permission_classes([AllowAny])
 def health(request):
     campaign = services.current_campaign()
-    return Response({'ready': campaign is not None, 'version': VERSION,
+    return Response({'ready': campaign is not None, 'version': VERSION, 'institution': INSTITUTION_ID,
                      'demo': bool(campaign and campaign.demo_clock is not None)})
 
 

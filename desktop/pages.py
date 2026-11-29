@@ -452,14 +452,22 @@ class WorkspacePages:
             f,l=card(); l.addWidget(label('Połączenie zespołu',20,bold=True))
             mode=self.connection_info['mode']
             if mode=='host':
+                from networking import connection_profile, team_pairing_code
+                code = team_pairing_code()
+                pairing = box(horizontal=True)
+                pairing.addWidget(label(f'Kod połączenia · {code}', 16, bold=True), 1)
+                pairing.addWidget(button('Kopiuj kod', lambda: QApplication.clipboard().setText(code), secondary=True))
+                l.addLayout(pairing)
+                l.addWidget(label('Na drugim komputerze wybierz „Połącz z serwerem w sieci”. Przy pierwszym połączeniu przekaż kod z tej karty. Po sparowaniu klient sam pamięta certyfikat.',13,MUTED,wrap=True))
                 hosts=[h for h in self.connection_info['addresses'] if h not in ['localhost','127.0.0.1']]
                 address=combo([(f"https://{h}:{self.connection_info['port']}",h) for h in hosts]); l.addWidget(address)
                 def export_profile():
-                    from networking import connection_profile
                     path,_=QFileDialog.getSaveFileName(self,'Przekaż plik innym komputerom','Polaczenie-RekrutacjaPK.json','JSON (*.json)')
                     if path: Path(path).write_text(json.dumps(connection_profile(address.currentData(),self.connection_info['port']),ensure_ascii=False,indent=2),'utf-8')
-                l.addWidget(button('Zapisz plik połączenia dla klientów',export_profile,secondary=True))
-                l.addWidget(label('Wybierz adres Wi-Fi / LAN tego laptopa. Drugi komputer importuje plik w ekranie startowym. Serwer musi pozostać włączony. Zapora powinna dopuszczać port aplikacji w sieci prywatnej; PostgreSQL jest dostępny tylko lokalnie.',13,MUTED,wrap=True))
+                legacy = button('Zapisz profil dla starszego klienta', export_profile, secondary=True)
+                legacy.setEnabled(bool(hosts))
+                l.addWidget(legacy)
+                l.addWidget(label('Gdy hotspot blokuje wyszukiwanie, przekaż adres IPv4 karty Wi-Fi i port widoczne w tym polu. Pozostaw serwer włączony podczas pracy zespołu.',13,MUTED,wrap=True))
             else:
                 l.addWidget(label('Klient połączony z '+self.connection_info.get('url','') if mode=='client' else 'Tryb lokalny. Aby połączyć inne komputery, przy kolejnym uruchomieniu wybierz „Serwer dla zespołu”.',13,MUTED,wrap=True))
             self.content.addWidget(f)

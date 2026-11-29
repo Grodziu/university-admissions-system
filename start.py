@@ -146,9 +146,10 @@ def main():
     port_file = Path(launch.name) / 'port'
     process = subprocess.Popen(own_command('--setup'), stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
     hosted = mode['mode'] == 'host'
-    server_command = ('--https-server', '58443') if hosted else ('--server', '0')
+    server_command = ('--server', '0')
     if hosted:
-        from networking import addresses
+        from networking import TEAM_PORT, addresses
+        server_command = ('--https-server', str(TEAM_PORT))
     trust = str(DATA / 'tls/ca.pem') if hosted else True
     state = {'phase': 'setup', 'process': process, 'started': time.monotonic(), 'window': None, 'port': None}
     def cleanup():

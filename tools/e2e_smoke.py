@@ -14,6 +14,7 @@ import subprocess
 import sys
 from threading import Thread
 import time
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +31,11 @@ release_slug = RELEASE.replace('.', '')
 variant = 'exe' if args.executable else 'source'
 TEST_DATA = ROOT / 'tmp' / f'e2e-{release_slug}-{variant}-{time.time_ns()}'
 os.environ['PK_DATA_DIR'] = str(TEST_DATA)
+if args.https:
+    from socket import AF_INET, SOCK_DGRAM, socket
+    with socket(AF_INET, SOCK_DGRAM) as udp:
+        udp.bind(('127.0.0.1', 0))
+        os.environ['PK_DISCOVERY_PORT'] = str(udp.getsockname()[1])
 from portable import HIDDEN, config, free_port, stop_database
 from desktop.client import Client, ApiError
 from admissions.identity import demo_pesel
@@ -96,6 +102,35 @@ def capture_ui(stage='open', *, tokens=None):
                        stdout=log, stderr=log, check=True, creationflags=HIDDEN, timeout=100)
 
 
+def check_teaming():
+    from networking import (connect_team_server, discover_team_servers, parse_team_address,
+                            reconnect_team_server, team_pairing_code)
+    host = '127.0.0.1'
+    endpoint = parse_team_address(f'https://{host}:{port}')
+    assert endpoint == (host, port) and endpoint in discover_team_servers(host)
+    with patch('networking.DISCOVERY_PREFIX', b'rekrutacja-lan/1 pl.edu.uj '):
+        assert discover_team_servers(host, timeout=.25) == []
+    code = team_pairing_code()
+    wrong_code = ('A' if code[0] != 'A' else 'B') + code[1:]
+    client_data = TEST_DATA / 'paired-client'
+    with patch('networking.DATA', client_data):
+        for expected_error, value, institution in (('Kod nie pasuje', wrong_code, 'pl.edu.pk'),
+                                                   ('nie należy do tej uczelni', code, 'pl.edu.uj')):
+            with patch('networking.INSTITUTION_ID', institution):
+                try:
+                    connect_team_server(*endpoint, value)
+                except ValueError as error:
+                    assert expected_error in str(error), error
+                else:
+                    raise AssertionError('Niepoprawne połączenie zostało zapisane')
+            assert not client_data.exists()
+        url, trust, profile = connect_team_server(*endpoint, code)
+        assert profile['institution'] == 'pl.edu.pk'
+        assert Client(url, verify=trust).request('/health')['ready']
+        assert reconnect_team_server() == (url, trust, profile)
+        assert not (client_data / 'postgres').exists() and not (client_data / 'local.json').exists()
+
+
 try:
     mail_server = ThreadingTCPServer(('127.0.0.1', 0), MailProbe)
     mail_server.daemon_threads = True
@@ -110,6 +145,7 @@ try:
     client = Client(base_url, verify=trust)
     wait_for_server(client)
     if args.https:
+        check_teaming()
         from networking import connection_profile
         connection_file = TEST_DATA / 'public-connection.json'
         connection_file.write_text(json.dumps(connection_profile('127.0.0.1', port)), 'utf-8')
@@ -352,6 +388,7 @@ try:
               'elapsed_seconds': round(time.perf_counter() - start, 2)}
     if args.https:
         result.update(tls=True, private_ca_required=True, profile_import_without_postgresql=True,
+                      discovery_and_pairing=True, institution_checked=True, remembered_connection=True,
                       simultaneous_https_clients=len(other_clients), shared_clock=True,
                       stale_submission_blocked=True, concurrent_publication_once=True,
                       network_scope='loopback on one Windows computer')

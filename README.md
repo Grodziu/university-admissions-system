@@ -5,12 +5,14 @@ Desktopowa aplikacja Piotra Grodnego i Marcina Gurdziela. Rok akademicki 2026/20
 ## Uruchomienie pakietu Windows
 
 1. Rozpakuj cały `RekrutacjaPK-Windows-x64.zip` do zapisywalnego folderu na Windows x64.
-2. Uruchom `RekrutacjaPK.exe` albo `Uruchom.bat` i wybierz sposób pracy. „Na tym komputerze” uruchamia samodzielną demonstrację; „Serwer dla zespołu” udostępnia wspólny nabór; „Połącz z serwerem” importuje plik połączenia od administratora. Nie trzeba instalować Pythona ani PostgreSQL.
+2. Uruchom `RekrutacjaPK.exe` albo `Uruchom.bat` i wybierz sposób pracy. „Na tym komputerze” uruchamia samodzielną demonstrację. „Uruchom serwer dla zespołu” udostępnia wspólny nabór. „Połącz z serwerem w sieci” wyszukuje serwery PK. Pakiet zawiera Pythona i PostgreSQL.
 3. Na ekranie logowania wybierz z listy konto: kandydatka, komisja lub administrator. Hasło jest generowane dla tej kopii i uzupełnia się automatycznie.
 
 Do przekazania programu wyślij ZIP. W trybie klienta dane pozostają na wybranym serwerze. Osobna baza powstaje tylko po wybraniu pracy lokalnej lub uruchomienia własnego serwera. Aby przenieść aktualne dane, użyj kopii z panelu administratora. Kopiowanie żywego katalogu PostgreSQL podczas pracy programu nie jest kopią bezpieczeństwa.
 
 **Zalecany wariant prezentacji: jeden laptop jako serwer, pozostałe w tej samej sieci Wi-Fi / LAN.** W trybie serwera API obsługuje HTTPS, PostgreSQL nadal nasłuchuje tylko na `127.0.0.1`. Instrukcja połączenia, porównanie kontenerów i Internetu: [KLIENT-SERWER.md](architecture/KLIENT-SERWER.md).
+
+Na serwerze administrator otwiera **Administracja → Połączenie zespołu** i kopiuje **Kod połączenia**. Na kliencie wybierz znaleziony serwer PK i wpisz kod. Przy kolejnym połączeniu aplikacja korzysta z zapamiętanego certyfikatu. Gdy hotspot nie przekazuje wykrywania, w tym samym oknie wpisz adres IPv4 i port z panelu serwera. Logowanie kontem następuje po połączeniu.
 
 Aktualizacja ze starszego wydania. Rozpakuj tę wersję do osobnego folderu. Dane możesz przenieść przez odtworzenie kopii z panelu administratora. Pierwszy start zastosuje migracje. Ślubowanie zachowuje historyczną wersję zdjęcia. Każda instalacja ma własny katalog `runtime`.
 

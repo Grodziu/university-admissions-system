@@ -1,15 +1,33 @@
-"""LAN HTTPS pairing: clients receive only an address and a public CA certificate."""
+"""Discover team servers and pair with their private HTTPS CA."""
+from base64 import b32encode
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import hmac
+from http.client import HTTPSConnection, HTTPException
 import ipaddress
 import json
+import logging
+import os
 from pathlib import Path
+import secrets
 import socket
+import ssl
+from tempfile import NamedTemporaryFile
+from threading import Event, Thread
+from time import monotonic
 from urllib.parse import urlsplit
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+from admissions.version import INSTITUTION_ID
 from portable import DATA
+
+
+TEAM_PORT = 58443
+DISCOVERY_PORT = int(os.environ.get('PK_DISCOVERY_PORT', 58444))
+DISCOVERY_PREFIX = f'rekrutacja-lan/1 {INSTITUTION_ID} '.encode('ascii')
+DISCOVERY_LENGTH = len(DISCOVERY_PREFIX) + 16 + 6
 
 
 def addresses():
@@ -62,7 +80,7 @@ def prepare_tls(hosts=None):
             .add_extension(x509.SubjectAlternativeName(sans), False)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
             .sign(key, hashes.SHA256()))
-    (folder / 'server.pem').write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    (folder / 'server.pem').write_bytes(leaf.public_bytes(serialization.Encoding.PEM) + ca_path.read_bytes())
     (folder / 'server-key.pem').write_bytes(leaf_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     return folder
 
@@ -76,6 +94,11 @@ def connection_profile(host, port):
 
 
 def import_profile(path):
+    value, cert = read_profile(path)
+    return save_profile(value, cert)
+
+
+def read_profile(path):
     path = Path(path)
     if path.stat().st_size > 65536:
         raise ValueError('Plik połączenia jest zbyt duży.')
@@ -97,22 +120,178 @@ def import_profile(path):
     fingerprint = cert.fingerprint(hashes.SHA256()).hex()
     if value.get('fingerprint') != fingerprint:
         raise ValueError('Odcisk certyfikatu nie zgadza się z plikiem połączenia.')
+    value = {'format': value['format'], 'url': value['url'].rstrip('/'), 'ca_pem': value['ca_pem'],
+             'fingerprint': fingerprint, 'institution': value.get('institution')}
+    return value, cert
+
+
+def save_profile(value, cert):
     folder = DATA / 'client'
     folder.mkdir(parents=True, exist_ok=True)
-    trust = folder / (fingerprint + '.pem')
-    trust.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    value = {'format': value['format'], 'url': value['url'].rstrip('/'), 'ca_pem': value['ca_pem'],
-             'fingerprint': fingerprint}
-    saved = folder / 'connection.json'
-    pending = folder / 'connection.json.tmp'
-    pending.write_text(json.dumps(value, indent=2), 'utf-8')
-    pending.replace(saved)
+    trust = folder / (value['fingerprint'] + '.pem')
+    for path, content in ((trust, cert.public_bytes(serialization.Encoding.PEM)),
+                          (folder / 'connection.json', json.dumps(value, indent=2).encode('utf-8'))):
+        with NamedTemporaryFile(dir=folder, suffix='.tmp', delete=False) as stream:
+            pending = Path(stream.name)
+            stream.write(content)
+        try:
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
     return value['url'] + '/api', str(trust), value
 
 
+@contextmanager
+def advertise_team_server(bind, api_port):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+        try:
+            listener.bind((bind, DISCOVERY_PORT))
+        except OSError as error:
+            logging.warning('Wykrywanie serwera jest niedostępne. Dostęp przez adres HTTPS działa dalej: %s', error)
+            yield
+            return
+        listener.settimeout(.25)
+        stop = Event()
+        advertised_port = f'{api_port:05d}'.encode('ascii')
+
+        def respond():
+            while not stop.is_set():
+                try:
+                    packet, peer = listener.recvfrom(65535)
+                    # The reply is at most as long as the query and contains only a public port.
+                    if (len(packet) == DISCOVERY_LENGTH and packet.startswith(DISCOVERY_PREFIX)
+                            and packet.endswith(b' 00000')):
+                        listener.sendto(packet[:-5] + advertised_port, peer)
+                except TimeoutError:
+                    pass
+                except OSError:
+                    if not stop.is_set():
+                        logging.warning('Przerwano wykrywanie serwera. Dostęp przez adres HTTPS pozostaje dostępny.')
+                    return
+
+        thread = Thread(target=respond, name='lan-discovery', daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join()
+
+
+def discover_team_servers(target='255.255.255.255', timeout=1.2):
+    probe = DISCOVERY_PREFIX + secrets.token_hex(8).encode('ascii') + b' '
+    found = set()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        client.sendto(probe + b'00000', (target, DISCOVERY_PORT))
+        deadline = monotonic() + timeout
+        while (remaining := deadline - monotonic()) > 0:
+            client.settimeout(remaining)
+            try:
+                reply, peer = client.recvfrom(65535)
+            except TimeoutError:
+                break
+            if (peer[1] == DISCOVERY_PORT and len(reply) == DISCOVERY_LENGTH
+                    and reply.startswith(probe) and reply[-5:].isdigit()):
+                port = int(reply[-5:])
+                if 1 <= port <= 65535:
+                    found.add((peer[0], port))
+    return sorted(found)
+
+
+def _certificate_code(cert):
+    return b32encode(cert.fingerprint(hashes.SHA256())[:10]).decode('ascii')
+
+
+def team_pairing_code():
+    code = _certificate_code(x509.load_pem_x509_certificate((DATA / 'tls/ca.pem').read_bytes()))
+    return '-'.join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def parse_team_address(value):
+    value = value.strip()
+    try:
+        parsed = urlsplit(value if value.startswith('https://') else 'https://' + value)
+        if parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+            raise ValueError
+        host = ipaddress.IPv4Address(parsed.hostname)
+        port = TEAM_PORT if parsed.port is None else parsed.port
+        if host.is_unspecified or host.is_multicast or int(host) == 0xffffffff or not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        raise ValueError('Wpisz adres IPv4 serwera, np. 192.168.1.20 lub 192.168.1.20:58443.') from None
+    return str(host), port
+
+
+def _public_ca(host, port):
+    if not hasattr(ssl.SSLSocket, 'get_unverified_chain'):
+        raise ValueError('Parowanie kodem wymaga Pythona 3.13. Możesz użyć pakietu Windows lub importu pliku.')
+    # This handshake retrieves certificates only. Application requests use the verified context below.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=3) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as connection:
+            chain = connection.get_unverified_chain()
+    if len(chain) < 2:
+        raise ValueError('Serwer nie udostępnia certyfikatu do parowania. Uruchom aktualny serwer dla zespołu.')
+    return x509.load_der_x509_certificate(chain[-1])
+
+
+def _verify_team_server(host, port, cert):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=cert.public_bytes(serialization.Encoding.PEM).decode('ascii'))
+    connection = HTTPSConnection(host, port, context=context, timeout=3)
+    try:
+        connection.request('GET', '/api/health')
+        with connection.getresponse() as response:
+            result = json.loads(response.read(4096)) if response.status == 200 else {}
+    finally:
+        connection.close()
+    if not isinstance(result, dict) or result.get('institution') != INSTITUTION_ID:
+        raise ValueError('Ten serwer nie należy do tej uczelni lub wymaga aktualizacji.')
+    if not result.get('ready'):
+        raise ValueError('Serwer nadal przygotowuje dane. Spróbuj ponownie za chwilę.')
+
+
+def connect_team_server(host, port, pairing_code=''):
+    code = ''.join(pairing_code.upper().replace('-', '').split())
+    try:
+        if code:
+            if len(code) != 16 or any(c not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567' for c in code):
+                raise ValueError('Wpisz 16 znaków kodu widocznego w panelu serwera.')
+            cert = _public_ca(host, port)
+            if not hmac.compare_digest(code, _certificate_code(cert)):
+                raise ValueError('Kod nie pasuje do tego serwera. Sprawdź adres i kod na laptopie serwera.')
+        else:
+            try:
+                saved, cert = read_profile(DATA / 'client/connection.json')
+                if saved['institution'] != INSTITUTION_ID:
+                    raise ValueError
+            except (OSError, ValueError):
+                raise ValueError('Przy pierwszym połączeniu wpisz kod z panelu serwera.') from None
+        _verify_team_server(host, port, cert)
+    except ssl.SSLError:
+        raise ValueError('Nie udało się potwierdzić certyfikatu. Sprawdź adres, kod i datę obu komputerów.') from None
+    except (OSError, HTTPException):
+        raise ValueError('Brak odpowiedzi. Sprawdź adres, wspólną sieć i czy serwer dla zespołu działa.') from None
+    value = {'format': 'rekrutacja-pk-connection-v1', 'url': f'https://{host}:{port}',
+             'ca_pem': cert.public_bytes(serialization.Encoding.PEM).decode('ascii'),
+             'fingerprint': cert.fingerprint(hashes.SHA256()).hex(), 'institution': INSTITUTION_ID}
+    return save_profile(value, cert)
+
+
+def reconnect_team_server():
+    try:
+        value, _ = read_profile(DATA / 'client/connection.json')
+        if value['institution'] == INSTITUTION_ID:
+            return connect_team_server(*parse_team_address(value['url']))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def serve_https(port, bind='0.0.0.0', *, port_file=None):
-    import os
-    import ssl
     from portable import environment, report_bound_port
     from cheroot import wsgi
     from cheroot.ssl.builtin import BuiltinSSLAdapter
@@ -140,7 +319,8 @@ def serve_https(port, bind='0.0.0.0', *, port_file=None):
                     raise
                 server.bind_addr = (bind, 0)
                 server.prepare()
-            report_bound_port(port_file, server.bind_addr[1])
-            server.serve()
+            with advertise_team_server(bind, server.bind_addr[1]):
+                report_bound_port(port_file, server.bind_addr[1])
+                server.serve()
         finally:
             server.stop()

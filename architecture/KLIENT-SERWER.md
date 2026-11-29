@@ -1,4 +1,4 @@
-# Klient–serwer w wersji 0.5.1
+# Połączenie klienta z serwerem
 
 Problem biznesowy: komisja, kandydaci i administrator pracują równocześnie na jednym naborze. Każdy widzi te same zgłoszenia, publikacje i terminy. Laptop serwera przechowuje PostgreSQL, dokumenty i kopie. Klient odpowiada za prezentację; nie otrzymuje haseł do bazy ani prawa do samodzielnej zmiany wyniku.
 
@@ -21,12 +21,11 @@ flowchart LR
 ## Uruchomienie w tej samej sieci
 
 1. Na laptopie przechowującym dane wybierz „Uruchom serwer dla zespołu”. Logowanie lokalnego użytkownika korzysta już z tej samej usługi HTTPS.
-2. Administrator → „Administracja” → „Połączenie zespołu”: wybierz adres karty Wi-Fi / LAN i zapisz plik połączenia. Adres wygląda np. `https://192.168.1.20:58443`; rzeczywisty port jest widoczny w aplikacji, ponieważ zajęty port może zostać zastąpiony wolnym.
-3. Przekaż plik JSON drugiemu użytkownikowi. Zawiera adres i publiczny certyfikat CA, bez klucza prywatnego i haseł.
-4. Drugi użytkownik uruchamia ten sam pakiet, wybiera „Połącz z serwerem” i plik JSON. Kolejne uruchomienie oferuje ostatnio używane połączenie. Klient nie uruchamia PostgreSQL.
-5. Kandydat zakłada własne konto. Dla członka komisji administrator zmienia rolę utworzonego konta. Hasła kont demonstracyjnych można przekazać osobno na potrzeby prezentacji; nie są umieszczane w pliku połączenia.
+2. Otwórz **Administracja → Połączenie zespołu** i wybierz **Kopiuj kod**. Przekaż kod drugiej osobie do potwierdzenia tożsamości serwera.
+3. Na drugim komputerze wybierz **Połącz z serwerem w sieci**, wskaż znaleziony serwer PK i wpisz kod. W razie braku wyników wpisz adres IPv4 i port z panelu serwera, np. `192.168.1.20:58443`. Aplikacja zapamiętuje certyfikat do następnych połączeń.
+4. Zaloguj się własnym kontem albo użyj konta testowego z instalacji serwera. Na potrzeby pokazu hasło konta testowego można odczytać w PowerShellu w folderze zawierającym `RekrutacjaPK.exe` lub `start.py` poleceniem `(Get-Content -LiteralPath '.\runtime\local.json' -Raw | ConvertFrom-Json).demo_password`.
 
-Zapora Windows na hoście musi dopuszczać wybrany port TCP aplikacji w sieci prywatnej. Program nie zmienia sam zapory ani routera. Sieć gościnna z izolacją urządzeń może blokować połączenie mimo wspólnego Wi-Fi. Serwer pozostaje włączony i nie może przechodzić w uśpienie podczas demonstracji. Po zmianie adresu laptopa administrator przekazuje nowy plik połączenia.
+Połączenie wymaga dostępu do portu HTTPS hosta w sieci prywatnej. Wykrywanie używa UDP 58444. Przy zablokowanym UDP można wpisać adres ręcznie i użyć tego samego portu HTTPS. Gdy sieć izoluje urządzenia, oba komputery muszą przejść do sieci pozwalającej na komunikację. Po zmianie adresu uruchom ponownie tryb zespołowy, aby certyfikat zawierał nowy adres. Możesz ponownie wybrać serwer z listy, korzystając z zapamiętanego certyfikatu.
 
 ## Synchronizacja i współbieżność
 
@@ -40,7 +39,7 @@ Publikacja oraz utworzenie zgłoszenia są idempotentne. Ponowienie żądania po
 
 ## HTTPS i TOTP
 
-Serwer generuje własny urząd CA oraz certyfikat z nazwą hosta i jego lokalnymi adresami. Klient sprawdza podpis, nazwę/adres i ważność certyfikatu przy pomocy CA z pliku połączenia. Nie wyłączamy weryfikacji TLS i nie instalujemy CA globalnie w Windows. Klucze prywatne znajdują się tylko w `runtime/tls` serwera. Po wymianie serwera / CA należy ponownie przekazać plik połączenia. Archiwum kopii danych nie przenosi tożsamości TLS hosta.
+Serwer generuje własny urząd CA oraz certyfikat z nazwą hosta i jego lokalnymi adresami. Klient filtruje odpowiedzi wykrywania według identyfikatora uczelni, pobiera publiczny łańcuch certyfikatów i porównuje skrót CA z kodem z panelu. Przed otwarciem logowania weryfikuje certyfikat HTTPS i identyfikator uczelni odczytany z zaufanego serwera. Polecenie połączenia ze źródeł korzysta z Pythona 3.13, który odczytuje publiczny łańcuch z gniazda TLS. Certyfikat zaufania jest zapisany w `runtime/client` tej aplikacji, a klucze prywatne pozostają w `runtime/tls` na hoście. Po wymianie CA trzeba ponownie użyć kodu. Import pliku połączenia pozostaje dostępny dla starszego trybu pracy.
 
 TOTP używa sekretu i bieżącego czasu, a nie wiadomości SMS lub e-mail. Telefon może generować kod offline; serwer także nie potrzebuje Internetu do jego sprawdzenia. Zegar demonstracyjnego naboru jest niezależny od rzeczywistego czasu używanego przez Authenticator. Oba urządzenia powinny mieć poprawnie ustawiony rzeczywisty czas. Wyłączenie TOTP wymaga hasła i aktualnego kodu, unieważnia pozostałe sesje. Podstawa mechanizmu: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238).
 
@@ -50,8 +49,8 @@ Powiadomienie w aplikacji zapisuje się w transakcji, która rejestruje zdarzeni
 
 | Wariant | Konfiguracja | Zastosowanie |
 |---|---|---|
-| Jeden laptop + wspólna LAN / Wi-Fi | Host, plik połączenia, prywatna reguła zapory | Prezentacja rekrutacji offline z danymi demo |
-| Laptop + prywatny VPN między komputerami | Instalacja VPN na obu końcach, dostęp tylko uprawnionych urządzeń, nowy profil z adresem VPN | Praca z różnych domów; np. [Tailscale](https://tailscale.com/docs/how-to/quickstart) |
+| Jeden laptop + wspólna LAN / Wi-Fi | Host, wykrywanie, kod przy pierwszym połączeniu | Prezentacja rekrutacji offline z danymi demo |
+| Laptop + prywatny VPN między komputerami | Instalacja VPN na obu końcach, ręczny adres VPN, kod przy pierwszym połączeniu | Praca z różnych domów, np. [Tailscale](https://tailscale.com/docs/how-to/quickstart) |
 | Publiczny VPS | Utrzymanie serwera, publiczny DNS/TLS, aktualizacje, kopie poza hostem, monitoring | Późniejsze trwałe wdrożenie |
 | Kontenery API + PostgreSQL | Docker Compose, prywatna sieć między usługami, trwałe wolumeny, TLS na wejściu do API | Powtarzalne wdrożenie wspólnego serwera |
 
