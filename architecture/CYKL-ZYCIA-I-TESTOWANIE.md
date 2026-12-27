@@ -33,7 +33,7 @@ Dokument opisuje pełny cykl życia projektu **Rekrutacja PK** (od prototypowani
 ### Etap 6 — Zarządzanie kolejnymi wersjami
 - **Wersjonowanie semantyczne (SemVer `MAJOR.MINOR.PATCH`):** każdy mikroserwis utrzymuje własny plik `VERSION` (`pk-api-gateway: 1.0.0`, `pk-web-client: 1.0.0`, `pk-admissions-core: 1.1.0`, `pk-notification-audit: 1.0.0`) i wystawia go w `/health`, co umożliwia niezależne wydania i wykrywanie niezgodności kontraktów.
 - **Wersjonowanie ewolucji danych i reguł:**
-  - Schemat bazy danych: sekwencyjne migracje Django `0001`–`0011` (każda migracja strukturalna, np. 6NF w `0011`, wykonuje dwukierunkową weryfikację bezstratności w transakcji).
+  - Schemat bazy danych obejmuje migracje Django `0001`–`0013`. Migracja `0011` rozkłada kontakt na kotwicę i fakty oraz zachowuje zgodny zapis przez widok. Eksport modelu wykonuje oddzielną kontrolę bezstratności. Migracje `0012` i `0013` dodają cele powiadomień, rozmowy z komisją i preferencję motywu.
   - Reguły rekrutacji: jawne pole `Offer.rule_version` (`2027.1` → `2027.2`) chroniące historyczne publikacje przed wstecznym przeliczeniem.
   - Kontrakty zdarzeń Kafki: jawne pole `schema_version: "1.0"` w każdej kopercie JSON.
 - **Strategia Git i rollback:** praca na krótkich gałęziach funkcjonalnych (GitHub Flow), weryfikacja przez obowiązkowe joby CI przed scaleniem do `main`, a przed każdą aktualizacją produkcyjną tworzenie spójnej kopii ZIP z manifestem SHA-256 (`backups.py`) pozwalającej na odtworzenie instancji do nowej bazy w ≤ 30 min (`N09`).
@@ -77,7 +77,7 @@ W projekcie świadomie **zrezygnowano z mockowania bazy danych (np. podmiany Pos
 ## 4. Potok CI/CD (GitHub Actions)
 
 Konfiguracja znajduje się w [.github/workflows/ci.yml](../.github/workflows/ci.yml) i uruchamia automatycznie 4 etapy przy każdym `push` i `pull_request`:
-1. **`core-tests`** — uruchamia serwis `postgres:17-alpine`, tworzy rolę `pk_app`, sprawdza składnię (`compileall`) i wykonuje pełną baterię 70+ testów Django i Web.
-2. **`microservices-tests`** — uruchamia niezależny zestaw testów `tools/test_microservices.py` weryfikujący routing Gateway, izolację klienta, publikację i konsumpcję zdarzeń Kafki, idempotencję oraz DLQ.
+1. **`core-tests`** — uruchamia `postgres:17-alpine`, tworzy rolę `pk_app`, sprawdza składnię i wykonuje 84 testy Django oraz portalu w rewizji odbiorowej `8bd34a8`.
+2. **`microservices-tests`** — wykonuje osiem testów kontraktowych `tools/test_microservices.py`. Obejmują routing Gateway, izolację klienta, kopertę zdarzeń, idempotencję i DLQ. Rzeczywisty broker uruchamia osobne zadanie.
 3. **`security-audit`** — uruchamia statyczną analizę bezpieczeństwa **`bandit`** (fail przy podatnościach `HIGH`) oraz audyt zależności **`pip-audit`** (weryfikacja mierzalnego kryterium `N03`).
-4. **`docker-build`** — waliduje manifesty `docker-compose.yml` i `docker-compose.tenant.yml` oraz buduje niezależnie wszystkie 4 obrazy Dockera (`pk-api-gateway`, `pk-web-client`, `pk-admissions-core`, `pk-notification-audit`).
+4. **`docker-build`** — waliduje oba manifesty Compose, uruchamia w każdym broker Kafka i po osiągnięciu gotowości sprawdza odczyt tematów. Następnie buduje cztery obrazy usług. Kontrola uruchomienia wykrywa błędy konfiguracji KRaft, które pozostają niewidoczne dla statycznego sprawdzenia manifestu i samej budowy obrazu.
