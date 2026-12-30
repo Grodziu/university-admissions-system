@@ -1,7 +1,9 @@
-"""Normalization witnesses using actual project relations; no production writes."""
+"""Wykonywalne dowody normalizacji (1NF–6NF, BCNF, DKNF) na rzeczywistych relacjach projektu; bez zapisów produkcyjnych."""
 def run(conn):
+    """Weryfikuje w wycofywanej transakcji bezstratność dekompozycji i anomalie dla kolejnych postaci normalnych."""
     results = {}
     def difference(before, after):
+        """Zlicza różnicę symetryczną (EXCEPT ALL) między dwoma zapytaniami SQL."""
         return conn.execute(f"""SELECT count(*) FROM (
             (({before}) EXCEPT ALL ({after})) UNION ALL (({after}) EXCEPT ALL ({before}))
         ) d""").fetchone()[0]
@@ -14,6 +16,7 @@ def run(conn):
     bcnf = """SELECT e.user_id,i.pesel,e.subject,e.level,e.value
         FROM admissions_examresult e JOIN admissions_candidateidentity i ON i.user_id=e.user_id"""
     with conn.transaction(force_rollback=True):
+        # 1NF i 2NF: atomowość wyników egzaminu oraz anomalie modyfikacji, wstawiania i usuwania w spłaszczonej relacji.
         conn.execute('CREATE TEMP TABLE nf_exam AS ' + exam)
         conn.execute('ALTER TABLE nf_exam ADD PRIMARY KEY(user_id,subject,level)')
         conn.execute('CREATE TEMP TABLE nf_user AS SELECT DISTINCT user_id,last_name FROM nf_exam')
@@ -53,6 +56,7 @@ def run(conn):
             'insertion_anomaly': 'A candidate without an exam cannot be stored in the flattened relation without violating the exam key.',
             'deletion_anomaly': 'Deleting the last exam deletes the only stored surname of that candidate.'}
 
+        # 3NF: eliminacja zależności przechodniej offer_id -> program_id -> faculty_id -> faculty_name.
         conn.execute('CREATE TEMP TABLE nf_offer_flat AS '+before3)
         reconstructed3 = """SELECT a.offer_id,a.program_id,p.faculty_id,f.faculty_name
             FROM (SELECT DISTINCT offer_id,program_id FROM nf_offer_flat) a
@@ -63,6 +67,7 @@ def run(conn):
         results['3NF'] = {'key': ['offer_id'], 'fd': ['offer_id -> program_id','program_id -> faculty_id','faculty_id -> faculty_name'],
             'lossless_difference': diff, 'before_sql': before3, 'after_sql': reconstructed3}
 
+        # BCNF: rozdzielenie zależności user_id <-> pesel, której wyznacznik nie jest nadkluczem relacji egzaminów.
         conn.execute('CREATE TEMP TABLE nf_bcnf AS '+bcnf)
         reconstructed_bcnf = """SELECT e.user_id,i.pesel,e.subject,e.level,e.value
             FROM (SELECT DISTINCT user_id,pesel FROM nf_bcnf) i
@@ -75,6 +80,7 @@ def run(conn):
             'bcnf_violation': 'user_id -> pesel, while user_id is not a superkey of the exam relation.',
             'lossless_difference': diff, 'before_sql': bcnf, 'after_sql': reconstructed_bcnf}
 
+        # 4NF: rozkład niezależnych zależności wielowartościowych (przedmioty vs kwalifikacje zawodowe oferty).
         conn.execute("""CREATE TEMP TABLE nf_multiple AS
             SELECT s.offer_id,s.subject,p.name profession FROM admissions_allowedsubject s
             JOIN admissions_allowedprofession p ON p.offer_id=s.offer_id""")
@@ -90,6 +96,7 @@ def run(conn):
             'independence': 'The application defines separate eligibility lists, without subject/profession compatibility pairs.',
             'lossless_difference': diff, 'witness_offer_subjects_professions_product': witness}
 
+        # 5NF: sprawdzenie, że dalsza projekcja pary (offer_id, name) generuje fałszywe kombinacje.
         wrong = conn.execute("""SELECT count(*) FROM (
             SELECT o.offer_id,p.name FROM (SELECT DISTINCT offer_id FROM admissions_allowedprofession) o
             CROSS JOIN (SELECT DISTINCT name FROM admissions_allowedprofession) p
@@ -100,6 +107,7 @@ def run(conn):
             'invalid_unary_decomposition_extra_pairs': wrong,
             'reason': 'The pair is an irreducible fact. No three-way JD is asserted without a domain rule. The 4NF outputs are already in 5NF.'}
 
+        # 6NF: weryfikacja bezstratności fizycznego rozkładu danych kontaktowych na kotwicę i trzy relacje faktów.
         diff = conn.execute("""SELECT count(*) FROM (
             (SELECT a.user_id,coalesce(p.value,'') phone,coalesce(l.value,'') portfolio_url,
                     coalesce(e.value,'') notification_email
@@ -121,7 +129,7 @@ def run(conn):
             'jd': '*{(user_id,phone),(user_id,portfolio_url),(user_id,notification_email)}',
             'lossless_difference': diff,
             'physical_migration': '0011_contact_facts_6nf; absence is represented by missing optional fact, blank restored only at compatibility boundary.'}
-        # DKNF is a constraint-based criterion, not another numbered NF.
+        # DKNF jest kryterium opartym na ograniczeniach, a nie kolejną numerowaną postacią normalną.
         results['DKNF'] = {'local_example': 'AcademicAverage(user_id,value): key user_id, numeric domain 2..5.',
             'whole_model': False,
             'counterexample': 'An application payment approval must agree with the fee of its offer; this is not implied only by domains and keys.',

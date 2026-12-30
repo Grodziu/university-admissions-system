@@ -1,4 +1,4 @@
-"""Regression of the physical 6NF decomposition and the writable compatibility view."""
+"""Testy regresyjne fizycznej dekompozycji kontaktów 6NF oraz zapisywalnego widoku kompatybilności."""
 from concurrent.futures import ThreadPoolExecutor
 from django.db import connection, connections, transaction, IntegrityError
 from django.test import TestCase, TransactionTestCase
@@ -7,6 +7,7 @@ from .models import (User, CandidateContact, ContactAnchor, CandidatePhone,
 
 
 class ContactFactsTests(TestCase):
+    """Weryfikuje operacje CRUD, ograniczenia spójności i uprawnienia roli `pk_app` na widoku kontaktów 6NF."""
     def setUp(self):
         self.user = User.objects.create_user(username='facts@example.com', email='facts@example.com')
 
@@ -70,6 +71,7 @@ class ContactFactsTests(TestCase):
 
 
 class ContactConcurrentTests(TransactionTestCase):
+    """Sprawdza, czy równoległe aktualizacje niezależnych faktów kontaktowych nie nadpisują się wzajemnie."""
     def test_independent_field_updates_do_not_erase_each_other(self):
         user = User.objects.create_user(username='parallel@example.com', email='parallel@example.com')
         CandidateContact.objects.create(user=user, phone='123456789')

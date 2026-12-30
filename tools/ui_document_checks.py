@@ -1,4 +1,4 @@
-"""Drive the actual Qt upload buttons against the test server."""
+"""Test interfejsu Qt wywołujący rzeczywiste przyciski przesyłania, podmiany i składania dokumentów wobec serwera testowego."""
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -10,6 +10,7 @@ from portable import DATA
 
 
 def run(app,window,out):
+    """Przeprowadza scenariusz dodania świadectwa w profilu, wgrania opłaty, podmiany pliku i złożenia zgłoszenia."""
     client=window.client
     suffix=str(time.time_ns())
     user=client.request('/register',{'email':'ui-files-'+suffix+'@example.com','password':'Gui-evidence-983!',
@@ -31,11 +32,13 @@ def run(app,window,out):
         with (files/name).open('wb') as stream: writer.write(stream)
 
     def pump(predicate,seconds=15):
+        """Przetwarza kolejkę zdarzeń Qt do spełnienia warunku lub upływu limitu czasu."""
         deadline=time.monotonic()+seconds
         while not predicate() and time.monotonic()<deadline:
             app.processEvents(); time.sleep(.015)
         assert predicate(),'GUI document operation did not finish.'
 
+    # Przesłanie świadectwa maturalnego z poziomu profilu kandydata.
     upload=next(b for b in window.page.findChildren(QPushButton)
                 if b.accessibleName()=='Dodaj plik… Świadectwo maturalne')
     with patch.object(QFileDialog,'getOpenFileName',return_value=(str(files/'swiadectwo-ui.pdf'),'PDF')):
@@ -53,6 +56,7 @@ def run(app,window,out):
     timer=QTimer(); timer.setInterval(60); deadline=time.monotonic()+20
 
     def inspect():
+        """Krok po kroku obsługuje dialog zgłoszenia: podgląd z profilu, dodanie przelewu, podmiana i wysłanie."""
         modal=QApplication.activeModalWidget()
         try:
             if time.monotonic()>deadline:

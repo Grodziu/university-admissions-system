@@ -2,7 +2,7 @@
 
 ## Kandydat
 
-Uruchom program lokalnie albo zaimportuj profil serwera. Przed logowaniem możesz przeglądać kierunki, uczelnię i Kraków. Konta demonstracyjne są dostępne na ekranie logowania.
+Otwórz w przeglądarce adres portalu udostępniony przez administratora (lub zeskanuj kod QR — nie trzeba pobierać aplikacji desktopowej). Przed logowaniem możesz przeglądać kierunki, uczelnię, wykładowców, progi i Kraków. W trybie demonstracyjnym konta przykładowe są dostępne na ekranie logowania.
 
 Utwórz konto, zapisz dane osobowe i adres, uzupełnij wyniki lub ukończone studia odpowiednio do stopnia. W „Moim profilu” dodaj zdjęcie oraz każdy potrzebny dokument przy jego własnym wierszu. Możesz podać oddzielny adres e-mail powiadomień; wysyłka działa po konfiguracji SMTP przez administratora.
 
@@ -22,6 +22,6 @@ Po zakończeniu naboru sprawdź minimum potwierdzonych miejsc, stan uruchomienia
 
 ## Administrator
 
-Zarządzaj kontami i rolami w Administracji. Wybieraj demonstracyjne etapy czasu albo twórz nowy nabór. Zamknięta edycja zachowuje wyniki, dokumenty i historię. Kopie twórz przed aktualizacją oraz przed istotną zmianą danych.
+Korzystaj z aplikacji desktopowej (na komputerze serwera lub zdalnie przez „Połącz z serwerem w sieci” — w LAN z kodem parowania albo przez publiczny link HTTPS tunelu). Twórz oddzielne konta pracowników uczelni (Komisja / Administrator) oraz przełączaj role między rolami pracowniczymi (konta kandydatów nie mogą zostać przekształcone w konta pracowników), udostępniaj portal webowy (kod QR, tunel Cloudflare HTTPS), w razie utraty dostępu przez kandydata lub członka komisji wygeneruj nowy jednorazowy kod odzyskiwania lub awaryjnie wyłącz TOTP. Treści portalu oraz grafiki (zdjęcia banerów, miejsc w Krakowie, kierunków, slajdów pulpitu i portrety wykładowców) edytuj bezpośrednio na docelowych widokach (przyciski **Edytuj** na kartach kierunków, wykładowców, akademików i harmonogramu oraz **Tryb edycji** w sekcji **TREŚCI PORTALU**: „Odkryj PK”, „Życie na PK”, „Poznaj Kraków”), a karuzelę slajdów i linki uczelniane w centrum **Administracja → Treści i katalog**. Wybieraj demonstracyjne etapy czasu albo twórz nowy nabór. Zamknięta edycja zachowuje wyniki, dokumenty i historię. Kopie twórz przed aktualizacją oraz przed istotną zmianą danych.
 
 Konfigurację serwera LAN i certyfikatów opisuje KLIENT-SERWER.md. Czynności właściciela PostgreSQL, migracje i odtwarzanie opisuje database/ADMINISTRACJA.md. Konto administratora aplikacji nie jest równoznaczne z bezpośrednim dostępem DBA.

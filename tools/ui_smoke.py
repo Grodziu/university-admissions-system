@@ -1,4 +1,4 @@
-"""Render actual Qt windows against the running local API for visual inspection."""
+"""Renderowanie rzeczywistych okien i dialogów Qt wobec lokalnego API do weryfikacji układu oraz zrzutów ekranu."""
 import json
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -36,6 +36,7 @@ out = Path(os.environ.get('PK_TEST_SCREENSHOTS', str(ROOT / 'tmp' / 'screenshots
 out.mkdir(parents=True, exist_ok=True)
 
 def capture(name):
+    """Przetwarza zdarzenia Qt i zapisuje zrzut ekranu okna głównego do pliku PNG."""
     deadline = time.monotonic() + .45
     while time.monotonic() < deadline:
         app.processEvents()
@@ -44,6 +45,7 @@ def capture(name):
 
 
 def wait_for_refresh():
+    """Czeka na zakończenie asynchronicznego odświeżania danych w oknie aplikacji."""
     deadline = time.monotonic() + 15
     while window.busy and time.monotonic() < deadline:
         app.processEvents()
@@ -51,6 +53,7 @@ def wait_for_refresh():
     assert not window.busy, 'GUI hung while refreshing data.'
 
 def sign_in(role):
+    """Loguje wskazaną rolę demonstracyjną (lub używa przekazanego tokenu) i odświeża widok pulpitu."""
     client.token = json.loads(os.environ.get('PK_TEST_TOKENS', '{}')).get(role, '')
     if not client.token:
         result = client.request('/login', {'email': role + '@demo.local', 'password': config()['demo_password']})
@@ -72,6 +75,7 @@ def origin(widget):
 
 
 def modal_capture(name, method, inspect=None, prepare=None):
+    """Otwiera okno modalne, opcjonalnie uruchamia kontrole układu, zapisuje zrzut PNG i zamyka dialog."""
     errors = []
 
     def setup():
@@ -103,6 +107,7 @@ def modal_capture(name, method, inspect=None, prepare=None):
 
 
 def check_entry_frame(page):
+    """Weryfikuje płynność animacji przejścia na stronę bez otwierania niepożądanych okien pomocniczych."""
     opened = []
 
     class WindowObserver(QObject):
@@ -127,6 +132,7 @@ def check_entry_frame(page):
 
 
 def check_hero_layout():
+    """Sprawdza, czy nagłówki i przyciski sekcji hero mieszczą się w panelu bez przycinania."""
     hero = window.page.findChild(PhotoHero)
     for heading in hero.panel.findChildren(QLabel):
         assert heading.height() >= heading.heightForWidth(heading.width())
@@ -138,6 +144,7 @@ def check_hero_layout():
 
 
 def dashboard_layout():
+    """Kontroluje wyrównanie kart pulpitu oraz proporcje i położenie karuzeli zdjęć kampusu."""
     left = label_named(window.page, 'Twój następny krok').parentWidget()
     right = label_named(window.page, 'Terminy i sprawy studenckie').parentWidget()
     assert origin(left).y() == origin(right).y() and left.height() == right.height()
@@ -151,6 +158,7 @@ def dashboard_layout():
     return carousel
 
 
+# Etap po zamknięciu naboru: weryfikacja powiadomienia o ślubowaniu oraz mapy przydziału akademików.
 stage = os.environ.get('PK_TEST_STAGE', 'open')
 if stage == 'closed':
     sign_in('kandydat')
@@ -160,7 +168,7 @@ if stage == 'closed':
     dashboard_layout()
     welcome = next(note for note in window.data['notifications'] if note['title'] == WELCOME_NOTIFICATION)
     assert WELCOME_OATH_INSTRUCTION in welcome['message']
-    # Verify the desktop also shows the instruction for notices saved by an older version.
+    # Weryfikacja, że klient desktopowy wyświetla instrukcję także dla powiadomień zapisanych w starszej wersji.
     welcome['message'] = welcome['message'].replace(WELCOME_OATH_INSTRUCTION + ' ', '')
     window.navigate('notifications')
     assert any(WELCOME_OATH_INSTRUCTION in item.text() for item in window.page.findChildren(QLabel))
@@ -188,6 +196,7 @@ if stage == 'closed':
         map_widget.close()
     window.close()
     sys.exit(0)
+# Etap po złożeniu ślubowania: kontrola widoku zgłoszenia oraz terminu ważności legitymacji studenckiej.
 if stage == 'sworn':
     sign_in('kandydat')
     candidate = next(a for a in window.data['applications'] if a['sworn_at'])
@@ -213,6 +222,7 @@ if stage == 'sworn':
     modal_capture('kandydat-legitymacja', lambda: window.student_card(candidate), check_card)
     window.close()
     sys.exit(0)
+# Etap planowania edycji: weryfikacja formularza konfiguracji czesnego i warunków oferty.
 if stage == 'planning':
     sign_in('admin')
     window.navigate('catalog')
@@ -243,6 +253,7 @@ if stage == 'planning':
     sys.exit(0)
 
 
+# Tryb otwarty: ekran logowania, widok gościa, wykładowcy, przesyłanie dokumentów oraz animacje przejść.
 capture('01-login')
 assert not window.statusBar().isVisible()
 about = next(item for item in window.findChildren(QPushButton) if item.text() == '© O aplikacji')
@@ -329,6 +340,7 @@ photos = window.page.findChildren(PlacePhoto)
 assert len(photos) == 6 and all(not photo.photo.isNull() for photo in photos)
 window.page.verticalScrollBar().setValue(window.page.verticalScrollBar().maximum())
 capture('gosc-krakow-spacery')
+# Przegląd widoków, filtrów i dialogów modalnych dla ról: kandydat, komisja i administrator.
 for role in ['kandydat', 'komisja', 'admin']:
     sign_in(role)
     assert 'lecturers' in window.nav_buttons

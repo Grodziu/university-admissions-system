@@ -1,3 +1,4 @@
+"""Standardowy punkt wejścia poleceń administracyjnych Django (manage.py)."""
 import os
 import sys
 

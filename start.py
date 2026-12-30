@@ -1,4 +1,4 @@
-"""One entry point for source and the portable Windows application."""
+"""Wspólny punkt wejścia dla uruchomienia ze źródeł oraz przenośnej aplikacji Windows."""
 import atexit
 from pathlib import Path
 import subprocess
@@ -6,14 +6,16 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import traceback
-from portable import DATA, ROOT, HIDDEN, config, environment, initialize, report_bound_port, stop_database
+from portable import DATA, ROOT, HIDDEN, config, environment, initialize, report_bound_port, stop_database, switch_to_app_role
 
 
 def own_command(*args):
+    """Zwraca polecenie uruchamiające bieżący plik wykonywalny (zamrożony .exe lub skrypt start.py)."""
     return [sys.executable, *args] if getattr(sys, 'frozen', False) else [sys.executable, str(ROOT / 'start.py'), *args]
 
 
 def main():
+    """Obsługuje tryby wiersza poleceń (serwer HTTP/HTTPS, testy, kopie, eksport) oraz okno desktopowe Qt."""
     port_file = Path(sys.argv[sys.argv.index('--port-file') + 1]) if '--port-file' in sys.argv else None
     if '--check-connection' in sys.argv:
         from networking import import_profile
@@ -26,22 +28,50 @@ def main():
         from networking import serve_https
         port = int(sys.argv[sys.argv.index('--https-server') + 1])
         bind = sys.argv[sys.argv.index('--bind') + 1] if '--bind' in sys.argv else '0.0.0.0'
-        serve_https(port, bind, port_file=port_file)
+        serve_https(port, bind, port_file=port_file, init='--init' in sys.argv)
         return
     if '--setup' in sys.argv:
         initialize()
         print('Środowisko i dane demonstracyjne są gotowe.')
         return
+    if '--web' in sys.argv:
+        idx = sys.argv.index('--web')
+        port = int(sys.argv[idx + 1]) if idx + 1 < len(sys.argv) and sys.argv[idx + 1].isdigit() else 8000
+        initialize()
+        switch_to_app_role()
+        from django.core.wsgi import get_wsgi_application
+        from waitress import create_server
+        from admissions.mailing import email_dispatcher
+        from networking import register_csrf_origins
+        server = create_server(get_wsgi_application(), host='127.0.0.1', port=port, threads=10,
+                               max_request_body_size=12 * 1024 * 1024)
+        register_csrf_origins(['127.0.0.1', 'localhost'], server.effective_port, scheme='http')
+        print(f'Portal webowy Rekrutacja PK działa pod adresem: http://127.0.0.1:{server.effective_port}/logowanie', flush=True)
+        print('Naciśnij Ctrl+C, aby zatrzymać serwer i lokalną bazę PostgreSQL.', flush=True)
+        try:
+            with email_dispatcher():
+                server.run()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop_database()
+        return
     if '--server' in sys.argv:
-        environment()
-        import django
-        django.setup()
+        if '--init' in sys.argv:
+            initialize()
+            switch_to_app_role()
+        else:
+            environment()
+            import django
+            django.setup()
         from django.core.wsgi import get_wsgi_application
         from waitress import create_server
         from admissions.mailing import email_dispatcher
         port = int(sys.argv[sys.argv.index('--server') + 1])
-        server = create_server(get_wsgi_application(), host='127.0.0.1', port=port, threads=6,
+        server = create_server(get_wsgi_application(), host='127.0.0.1', port=port, threads=10,
                                max_request_body_size=12 * 1024 * 1024)
+        from networking import register_csrf_origins
+        register_csrf_origins(['127.0.0.1', 'localhost'], server.effective_port, scheme='http')
         report_bound_port(port_file, server.effective_port)
         with email_dispatcher():
             server.run()
@@ -53,7 +83,7 @@ def main():
         import django
         django.setup()
         from django.core.management import call_command
-        call_command('test', 'admissions', verbosity=2, interactive=False)
+        call_command('test', 'admissions', 'web', verbosity=2, interactive=False)
         return
     if '--export-model' in sys.argv:
         from PySide6.QtCore import QLockFile
@@ -102,6 +132,14 @@ def main():
         finally:
             stop_database()
         return
+    # Tryb aplikacji desktopowej PySide6 z blokadą pojedynczej instancji (QLockFile).
+    # Ustawienie własnego AppUserModelID przed utworzeniem QApplication wymusza ikonę PK na pasku zadań Windows zamiast ikony Pythona.
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('pl.edu.pk.rekrutacja.desktop.1')
+        except Exception:
+            pass
     from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QMessageBox
     from PySide6.QtCore import QLockFile, QTimer
     from PySide6.QtGui import QIcon
@@ -111,6 +149,10 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName('Rekrutacja PK')
     app.setOrganizationName('Rekrutacja PK')
+    app_icon = QIcon(str(ROOT / 'assets' / 'pk.ico'))
+    if app_icon.isNull() and (ROOT / 'assets' / 'pk.png').is_file():
+        app_icon = QIcon(str(ROOT / 'assets' / 'pk.png'))
+    app.setWindowIcon(app_icon)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     from desktop.launcher import choose_mode
@@ -131,7 +173,7 @@ def main():
     cfg = config()
     loading = QDialog()
     loading.setWindowTitle('Rekrutacja PK')
-    loading.setWindowIcon(QIcon(str(ROOT / 'assets' / 'pk.ico')))
+    loading.setWindowIcon(app_icon)
     loading.setFixedSize(540, 240)
     layout = QVBoxLayout(loading)
     layout.setContentsMargins(36, 30, 36, 30)
@@ -144,14 +186,18 @@ def main():
     log = (DATA / 'application.log').open('a', encoding='utf-8')
     launch = TemporaryDirectory(prefix='launch-', dir=DATA)
     port_file = Path(launch.name) / 'port'
-    process = subprocess.Popen(own_command('--setup'), stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
     hosted = mode['mode'] == 'host'
     server_command = ('--server', '0')
     if hosted:
         from networking import TEAM_PORT, addresses
         server_command = ('--https-server', str(TEAM_PORT))
     trust = str(DATA / 'tls/ca.pem') if hosted else True
-    state = {'phase': 'setup', 'process': process, 'started': time.monotonic(), 'window': None, 'port': None}
+    # Uruchomienie podprocesu serwera w tle oraz okresowe odpytywanie /api/health do pełnej gotowości.
+    process = subprocess.Popen(
+        own_command(*server_command, '--init', '--port-file', str(port_file)),
+        stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=HIDDEN,
+    )
+    state = {'process': process, 'started': time.monotonic(), 'window': None, 'port': None}
     def cleanup():
         p = state['process']
         if p and p.poll() is None:
@@ -177,47 +223,33 @@ def main():
             QMessageBox.critical(loading, 'Uruchamianie', 'Przekroczono czas uruchamiania. Szczegóły: ' + str(DATA / 'application.log'))
             app.quit()
             return
-        if state['phase'] == 'setup':
-            if p.poll() is None:
-                return
-            if p.returncode:
-                timer.stop()
-                QMessageBox.critical(loading, 'Uruchamianie', 'Nie udało się przygotować aplikacji. Szczegóły: ' + str(DATA / 'application.log'))
-                app.quit()
-                return
-            status.setText('Łączenie z usługą rekrutacji…')
-            state['process'] = subprocess.Popen(
-                own_command(*server_command, '--port-file', str(port_file)), stdout=log, stderr=log,
-                stdin=subprocess.DEVNULL, creationflags=HIDDEN,
-            )
-            state['phase'] = 'server'
-        else:
-            if p.poll() is not None:
-                timer.stop()
-                QMessageBox.critical(loading, 'Uruchamianie', 'Serwer zakończył pracę podczas uruchamiania. Szczegóły: ' + str(DATA / 'application.log'))
-                app.quit()
-                return
-            if state['port'] is None:
-                try:
-                    state['port'] = int(port_file.read_text(encoding='ascii'))
-                except FileNotFoundError:
-                    return
-            port = state['port']
-            base_url = f"{'https' if hosted else 'http'}://127.0.0.1:{port}/api"
+        if p.poll() is not None:
+            timer.stop()
+            QMessageBox.critical(loading, 'Uruchamianie', 'Serwer zakończył pracę podczas uruchamiania. Szczegóły: ' + str(DATA / 'application.log'))
+            app.quit()
+            return
+        if state['port'] is None:
             try:
-                import requests
-                with requests.Session() as session:
-                    session.trust_env = False
-                    response = session.get(base_url + '/health', timeout=.25, verify=trust)
-                if response.ok and response.json().get('ready'):
-                    timer.stop()
-                    info = {'mode': 'host' if hosted else 'local', 'port': port, 'addresses': addresses() if hosted else []}
-                    window = MainWindow(Client(base_url, verify=trust), cfg['demo_password'], connection_info=info)
-                    state['window'] = window
-                    window.show()
-                    loading.close()
-            except (requests.RequestException, ValueError):
-                pass
+                state['port'] = int(port_file.read_text(encoding='ascii'))
+                status.setText('Łączenie z usługą rekrutacji…')
+            except FileNotFoundError:
+                return
+        port = state['port']
+        base_url = f"{'https' if hosted else 'http'}://127.0.0.1:{port}/api"
+        try:
+            import requests
+            with requests.Session() as session:
+                session.trust_env = False
+                response = session.get(base_url + '/health', timeout=.25, verify=trust)
+            if response.ok and response.json().get('ready'):
+                timer.stop()
+                info = {'mode': 'host' if hosted else 'local', 'port': port, 'addresses': addresses() if hosted else []}
+                window = MainWindow(Client(base_url, verify=trust), cfg['demo_password'], connection_info=info)
+                state['window'] = window
+                window.show()
+                loading.close()
+        except (requests.RequestException, ValueError):
+            pass
     timer.timeout.connect(poll)
     timer.start(250)
     app.exec()

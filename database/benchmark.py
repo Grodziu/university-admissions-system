@@ -1,4 +1,4 @@
-"""Reproducible, isolated PostgreSQL query experiment."""
+"""Powtarzalny, izolowany eksperyment wydajnościowy zapytań PostgreSQL (EXPLAIN ANALYZE)."""
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,11 +12,12 @@ from portable import DATA
 
 
 def run(rows=100000, repeats=7):
+    """Porównuje wykonanie zapytania przed i po dodaniu indeksu częściowego INCLUDE oraz narzut zapisu."""
     params = dict(host='127.0.0.1', port=os.environ['PK_DB_PORT'], user=os.environ['PK_DB_USER'],
                   password=os.environ['PK_DB_PASSWORD'], dbname=os.environ['PK_DB_NAME'])
     out = DATA / 'benchmarks' / datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
     out.mkdir(parents=True, exist_ok=True)
-    # TEMP tables belong to this connection and cannot modify the admissions dataset.
+    # Tabele TEMP należą wyłącznie do tego połączenia i nie modyfikują danych rekrutacyjnych.
     with psycopg.connect(**params, autocommit=True) as conn:
         conn.execute('CREATE TEMP TABLE bench_application(id bigint, offer_id bigint, status text, submitted_at timestamptz, score numeric(8,2), payload jsonb)')
         conn.execute('''INSERT INTO bench_application
@@ -31,6 +32,7 @@ def run(rows=100000, repeats=7):
                     'postgres': conn.execute('SELECT version()').fetchone()[0], 'query': sql_query,
                     'dataset': 'Deterministic synthetic temporary relation; no candidate data. Warm cache, one connection, no competing workload.',
                     'settings': dict(conn.execute("SELECT name,setting FROM pg_settings WHERE name IN ('shared_buffers','work_mem','effective_cache_size','random_page_cost','max_parallel_workers_per_gather')").fetchall())}
+        # Pomiar wariantów przed i po indeksowaniu wraz z kontrolą zgodności wyników (SHA-256).
         checksums = []
         for phase in ['before', 'after']:
             if phase == 'after':
@@ -50,7 +52,7 @@ def run(rows=100000, repeats=7):
         if checksums[0] != checksums[1]:
             raise AssertionError('Optimization changed query results.')
         evidence['speedup_median'] = evidence['before']['median_ms'] / max(evidence['after']['median_ms'], .0001)
-        # Measure the write cost on equivalent fresh TEMP relations, with / without the index.
+        # Pomiar narzutu zapisu na równoważnych, świeżych relacjach TEMP — bez indeksu i z indeksem.
         write_cost = {}
         for indexed in [False, True]:
             table = 'bench_write_indexed' if indexed else 'bench_write_plain'

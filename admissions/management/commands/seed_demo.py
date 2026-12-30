@@ -1,3 +1,4 @@
+"""Polecenie zarządzające Django idempotentnie zasilające bazę fikcyjną edycją demonstracyjną."""
 from datetime import datetime, timedelta, timezone as tz
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -15,6 +16,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **opts):
+        """Tworzy strukturę wydziałów, kierunków, tur, kont demo oraz przykładowych zgłoszeń (jeśli baza jest pusta)."""
         prepare_samples()
         if Campaign.objects.exists():
             return

@@ -1,3 +1,4 @@
+"""Formularze profilu kandydata: dane osobowe, adres z geokodowaniem, zdjęcie, dokumenty i wyniki matur."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHeaderView, QLineEdit, QMessageBox, QTableWidgetItem, QWidget
 from shiboken6 import isValid
@@ -36,7 +37,10 @@ def columns(left, right):
 
 
 class ProfilePages:
+    """Miksin podstrony „Mój profil” obsługujący edycję danych kandydata, załączników i egzaminów."""
+
     def page_profile(self):
+        """Renderuje formularz profilu z zapisem danych oraz opcjonalnym ustaleniem lokalizacji w Geoportalu."""
         user, profile = self.data['user'], self.data['profile']
         heading = box(horizontal=True)
         heading.addWidget(label('Mój profil', 30, bold=True), 1)
@@ -85,6 +89,16 @@ class ProfilePages:
         study.addStretch()
         exam_card, exams = self.profile_exams(profile['exams'])
         self.content.addLayout(columns(study_card, exam_card))
+
+        sec_card, sec_box = card(16)
+        sec_row = box(horizontal=True, spacing=12)
+        sec_info = box(spacing=2)
+        sec_info.addWidget(label('Bezpieczeństwo konta (weryfikacja dwuetapowa 2FA)', 15, NAVY, True))
+        sec_info.addWidget(label('Konfiguracja aplikacji Authenticator (TOTP) i kodu odzyskiwania dostępu.', 12, MUTED, wrap=True))
+        sec_row.addLayout(sec_info, 1)
+        sec_row.addWidget(button('Zarządzaj 2FA…', self.security, secondary=True))
+        sec_box.addLayout(sec_row)
+        self.content.addWidget(sec_card)
         self.content.addStretch()
 
         def save(*, locate=False):
@@ -121,6 +135,7 @@ class ProfilePages:
             self.run(lambda: self.client.request('/action', payload), located, 'Ustalanie położenia w Geoportalu…')
 
     def profile_photo(self, profile, user):
+        """Buduje kartę zdjęcia do legitymacji (z przesyłaniem pliku) oraz opcjonalnego adresu e-mail do powiadomień."""
         panel, body = card(17)
         photo_row = box(horizontal=True, spacing=16)
         preview_holder = QWidget()
@@ -180,6 +195,7 @@ class ProfilePages:
         return panel, email
 
     def profile_documents(self, profile):
+        """Buduje sekcję dokumentów profilowych (świadectwo, dyplom, portfolio) wersjonowanych po stronie serwera."""
         panel, body = card(17)
         body.addWidget(label('Dokumenty do zgłoszeń', 20, NAVY, True))
         body.addWidget(label('Zgłoszenie zachowuje wersje plików z chwili złożenia. Dowód wpłaty dodasz przy zgłoszeniu.',
@@ -231,6 +247,7 @@ class ProfilePages:
         return panel, portfolio_url
 
     def profile_exams(self, saved):
+        """Buduje tabelę i formularz dodawania wyników maturalnych oraz kwalifikacji zawodowych technika."""
         panel, body = card(17)
         body.addWidget(label('Wyniki matury i kwalifikacje', 19, NAVY, True, True))
         body.addWidget(label('Dodaj matematykę podstawową, rozszerzenia albo wyniki procentowe z dyplomu technika.',

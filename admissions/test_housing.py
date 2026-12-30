@@ -1,3 +1,4 @@
+"""Testy geokodowania adresu, wniosków o akademik, przydziału miejsc w DS oraz konfiguracji ofert."""
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from .tests import Fixture
 
 
 class HousingTests(Fixture, TestCase):
+    """Weryfikuje geokodowanie GUGiK, priorytet odległości i punktacji w akademikach oraz okno planowania ofert."""
     def setUp(self):
         self.setup_data()
 

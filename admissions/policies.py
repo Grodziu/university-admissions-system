@@ -1,4 +1,4 @@
-"""Versioned project criteria; these are not the official PK admission regulations."""
+"""Wersjonowane kryteria projektu (katalog premii, opisy statusów i treść ślubowania — odrębne od oficjalnego regulaminu PK)."""
 BONUS_CATALOG = [
     {'code': '', 'points': 0, 'title': 'Bez premii', 'evidence': 'Brak udokumentowanego osiągnięcia lub brak podstaw do premii.'},
     {'code': 'school', 'points': 10, 'title': 'Wyróżnienie szkolne / lokalne', 'evidence': 'Dyplom laureata konkursu szkolnego lub lokalnego albo podium lokalnych zawodów sportowych.'},

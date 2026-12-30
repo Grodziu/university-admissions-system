@@ -1,4 +1,4 @@
-"""Export reviewed source files, assets and technical documentation."""
+"""Eksport zatwierdzonych plików źródłowych, zasobów publicznych i dokumentacji technicznej do paczki wydaniowej."""
 from pathlib import Path
 import shutil
 import sys
@@ -13,20 +13,25 @@ PUBLIC_ASSETS = (
     'krakow/bulwary.jpg', 'krakow/kazimierz.jpg', 'krakow/kopiec.jpg',
     'krakow/panorama.jpg', 'krakow/rynek.jpg', 'krakow/wawel.jpg',
     'krakow/zakrzowek.jpg', 'krakow/credits.json',
-    'licenses/Python-LICENSE.txt',
+    'licenses/Python-LICENSE.txt', 'licenses/HTMX-LICENSE.txt', 'licenses/AlpineJS-LICENSE.txt',
     'maps/czyzyny-osm.json', 'maps/granice-natural-earth.json', 'maps/krakow-osm.json',
     'maps/region-natural-earth.json',
 )
 TOP_FILES = (
-    '.gitignore', 'README.md', 'WYMAGANIA.md', 'THIRD-PARTY.md', 'requirements.txt',
+    '.gitignore', '.dockerignore', '.env.tenant.example', '.github/workflows/ci.yml',
+    'docker-compose.yml', 'docker-compose.tenant.yml',
+    'README.md', 'WYMAGANIA.md', 'THIRD-PARTY.md', 'requirements.txt',
     'requirements-lock.txt', 'start.py', 'portable.py', 'networking.py', 'backups.py',
     'manage.py', 'build_portable.py', 'Uruchom.bat',
 )
 SOURCE_TYPES = {
     'admissions': {'.py'}, 'desktop': {'.py'}, 'server': {'.py'}, 'tools': {'.py'},
+    'web': {'.py', '.html', '.css', '.js'},
+    'microservices': {'.py', '.txt', '.sql', '.mmd', '.sh'},
     'database': {'.py', '.md', '.sql', '.mmd', '.dbml', '.puml', '.json'},
     'architecture': {'.md', '.puml'},
 }
+EXTENSIONLESS_ALLOWED = {'Dockerfile', 'VERSION'}
 PRIVATE_PARTS = {
     'private', 'raporty-prywatne', 'sources', 'validation', 'runtime', 'results',
     'tmp', 'backups', 'dist', 'build', 'vendor', '__pycache__',
@@ -35,6 +40,7 @@ PRIVATE_NAMES = {'readme-marcin.md', 'uzasadnienia-i-dowody.md', 'local.json'}
 
 
 def public_assets():
+    """Zwraca kolejne zweryfikowane pliki zasobów publicznych z katalogu assets/."""
     for name in PUBLIC_ASSETS:
         source = ROOT / 'assets' / name
         if not source.is_file() or source.is_symlink() or source.resolve() != source:
@@ -43,12 +49,18 @@ def public_assets():
 
 
 def public_files():
-    yield from (ROOT / name for name in TOP_FILES)
+    """Zwraca wszystkie dozwolone pliki źródłowe i dokumentację z wykluczeniem katalogów i nazw prywatnych."""
+    for name in TOP_FILES:
+        source = ROOT / name
+        if not source.is_file() or source.is_symlink() or source.resolve() != source:
+            raise ValueError(f'Brak wymaganego pliku źródłowego w projekcie: {name}')
+        yield source
     yield from public_assets()
     for folder, extensions in SOURCE_TYPES.items():
         for source in sorted((ROOT / folder).rglob('*')):
             parts = {part.lower() for part in source.relative_to(ROOT).parts}
-            if (source.suffix.lower() in extensions and source.is_file()
+            allowed_name = source.suffix.lower() in extensions or (folder == 'microservices' and source.name in EXTENSIONLESS_ALLOWED)
+            if (allowed_name and source.is_file()
                     and not source.is_symlink() and source.resolve() == source
                     and not parts & PRIVATE_PARTS
                     and source.name.lower() not in PRIVATE_NAMES
@@ -57,6 +69,7 @@ def public_files():
 
 
 def main():
+    """Tworzy archiwum ZIP ze źródłami oraz opcjonalny katalog eksportu GitHub (--github-dir)."""
     sys.path.insert(0, str(ROOT))
     from admissions.version import RELEASE
 

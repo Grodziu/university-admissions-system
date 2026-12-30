@@ -1,3 +1,4 @@
+"""Główne okno aplikacji desktopowej Qt, powłoka nawigacyjna i cykl życia sesji."""
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -5,8 +6,8 @@ import json
 import os
 import tempfile
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QPixmap, QIcon, QDesktopServices, QShortcut, QKeySequence
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QLineEdit,
+from PySide6.QtGui import QAction, QPixmap, QIcon, QDesktopServices, QShortcut, QKeySequence
+from PySide6.QtWidgets import (QApplication, QMainWindow, QMenu, QWidget, QFrame, QLabel, QLineEdit,
     QDialog, QMessageBox, QFileDialog, QStackedWidget)
 from admissions.campus import WELCOME_NOTIFICATION, WELCOME_OATH_INSTRUCTION
 from admissions.version import VERSION
@@ -14,23 +15,18 @@ from .client import asynchronously
 from .widgets import *
 from .visuals import FacultyRibbon, FacultyHeader, status_chip
 from portable import ROOT, DATA
-from .pages import WorkspacePages
+from .pages import DEGREES, WorkspacePages, date
 from .page_transition import PageTransition
+from .theme import apply_window_theme
 from .flows import WorkflowPages
 from .discover import DiscoveryPages
 from .housing_ui import HousingPages
-from .profile_forms import ProfilePages, address_fields
-
-DEGREES = [('I stopień', 'I'), ('II stopień', 'II'), ('Podyplomowe', 'PG')]
-
-
-def date(value):
-    if not value:
-        return '—'
-    return datetime.fromisoformat(str(value).replace('Z', '+00:00')).astimezone().strftime('%d.%m.%Y, %H:%M')
+from .profile_forms import ProfilePages
 
 
 class FormDialog(QDialog):
+    """Bazowe okno dialogowe z przewijanym formularzem, banerem synchronizacji i paskiem akcji."""
+
     def __init__(self, parent, title, subtitle='', width=660, accent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -62,6 +58,8 @@ class FormDialog(QDialog):
 
 
 class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, HousingPages, QMainWindow):
+    """Główne okno panelu administratora składające podstrony z miksinów i obsługujące sesję API."""
+
     def __init__(self, client, demo_password='', on_close=None, connection_info=None):
         super().__init__()
         self.client = client
@@ -70,19 +68,28 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         self.data = {}
         self.offers = []
         self.threshold_rows = []
+        self.editorial = {}
         self.tasks = []
         self.current = 'dashboard'
         self.busy = False
         self.filters = {}
         self.campaign_id = None
+        self.cms_edit_mode = False
         self.photo_cache = {}
         self.sync_busy = False
         self.sync_revision = None
+        self._shell_signature = None
+        self.clock_chip = None
         self.connection_info = connection_info
+        self.tunnel = None
+        self.public_url = ''
+        self.fixed_public_url = ''
+        self.theme = 'light'
+        self._light_palette = QApplication.palette()
         self.setWindowTitle('Rekrutacja PK')
         self.setWindowIcon(QIcon(str(ROOT / 'assets' / 'pk.ico')))
-        self.resize(1440, 940)
-        self.setMinimumSize(1120, 740)
+        self.resize(1360, 860)
+        self.setMinimumSize(1024, 660)
         self.setStyleSheet(STYLE)
         self.statusBar().hide()
         self.login_screen()
@@ -90,28 +97,58 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         self.sync_timer = QTimer(self)
         self.sync_timer.timeout.connect(self.poll_server)
         self.sync_timer.start(5000)
+        # Wstępne wczytanie warstw map offline w tle, aby uniknąć opóźnienia przy pierwszym otwarciu zakładki.
+        def prewarm_maps():
+            from .overview_map import feature_layers
+            from .campus_map import estate_features
+            feature_layers('krakow-osm.json')
+            estate_features()
+        self.tasks.append(asynchronously(prewarm_maps, lambda _: None, lambda _: None))
+
+    def editorial_data(self):
+        if self.editorial:
+            return self.editorial
+        from admissions.content import default_editorial_data
+        return default_editorial_data()
+
+    def _compute_shell_signature(self):
+        """Wyznacza sygnaturę struktury powłoki (rola, konto, edycje, nieodczytane), by unikać zbędnego przebudowywania paska bocznego."""
+        user = self.data.get('user') or {}
+        camp = self.data.get('campaign') or {}
+        camps = tuple((c['id'], c['name'], c['closed']) for c in (self.data.get('campaigns') or []))
+        return (self.role, user.get('email', ''), camp.get('id'), camps, self.data.get('unread_notifications', 0))
 
     def run(self, function, done, status='Zapisywanie…'):
+        """Uruchamia operację sieciową asynchronicznie w puli wątków z blokadą współbieżności i kursorem oczekiwania."""
         if self.busy:
+            self.statusBar().showMessage('Trwa poprzednia operacja — poczekaj chwilę…', 2500)
             return
         self.busy = True
         self.statusBar().showMessage(status)
+        if QApplication.instance() is not None:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        def restore_cursor():
+            if QApplication.instance() is not None and QApplication.overrideCursor() is not None:
+                QApplication.restoreOverrideCursor()
         def finish(value):
             self.busy = False
+            restore_cursor()
             self.statusBar().showMessage('Połączono z serwerem rekrutacji', 5000)
             done(value)
         def fail(error):
             self.busy = False
+            restore_cursor()
             self.statusBar().showMessage('Operacja nie została zakończona.', 8000)
             QMessageBox.warning(self, 'Sprawdź dane', error)
             if not self.client.token and self.data:
                 self.reset_session()
         task = asynchronously(function, finish, fail)
         self.tasks.append(task)
-        # QRunnable is owned by the pool. Keep only a bounded set of Python wrappers.
+        # QRunnable jest zarządzany przez pulę wątków; zachowujemy ograniczoną listę referencji Pythona.
         self.tasks = self.tasks[-20:]
 
     def mutate(self, data, dialog=None, done=None):
+        """Wysyła mutację stanu do punktu końcowego /action i po sukcesie odświeża widok roboczy."""
         def finished(result):
             if dialog:
                 dialog.accept()
@@ -120,11 +157,63 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
             self.refresh()
         self.run(lambda: self.client.request('/action', data), finished)
 
+    def apply_account_theme(self, theme):
+        theme = 'dark' if theme == 'dark' else 'light'
+        if theme == self.theme:
+            return
+        self.theme = theme
+        if hasattr(self, 'page_transition') and isValid(self.page_transition):
+            self.page_transition.finish()
+        apply_window_theme(self, theme, STYLE, self._light_palette)
+
+    def appearance_dialog(self):
+        dialog = FormDialog(self, 'Wygląd', 'Wybrany motyw będzie używany po zalogowaniu na Twoje konto.', width=475)
+        dialog.form.addWidget(label('Motyw interfejsu', 13, bold=True))
+        picker = combo([('Jasny', 'light'), ('Ciemny', 'dark')], 'Motyw interfejsu')
+        picker.setCurrentIndex(picker.findData(self.theme))
+        dialog.form.addWidget(picker)
+
+        def save():
+            theme = picker.currentData()
+            if theme == self.theme:
+                dialog.accept()
+                return
+
+            def saved(result):
+                self.data['user']['theme'] = result['theme']
+                dialog.accept()
+                self.apply_account_theme(result['theme'])
+
+            self.run(lambda: self.client.request('/action', {'action': 'set_theme', 'theme': theme}),
+                     saved, 'Zapisywanie motywu…')
+
+        dialog.buttons.addWidget(button('Zapisz motyw', save))
+        dialog.resize(475, 270)
+        dialog.exec()
+
     def operation_status(self):
         status = label(self.statusBar().currentMessage(), 11, MUTED, wrap=True)
         status.setAccessibleName('Stan operacji')
         self.statusBar().messageChanged.connect(status.setText)
         return status
+
+    def portal_url(self):
+        if self.public_url and self.tunnel and self.tunnel.running:
+            return self.public_url
+        if self.fixed_public_url:
+            return self.fixed_public_url
+        info = self.connection_info or {}
+        mode = info.get('mode')
+        if mode == 'client' and info.get('url'):
+            return info['url'].removesuffix('/api')
+        if mode == 'host' and info.get('port'):
+            return f"https://127.0.0.1:{info['port']}"
+        if mode == 'local' and info.get('port'):
+            return f"http://127.0.0.1:{info['port']}"
+        return self.client.base_url.removesuffix('/api')
+
+    def open_web_portal(self):
+        QDesktopServices.openUrl(QUrl(self.portal_url()))
 
     def about(self):
         details = FormDialog(self, 'O aplikacji', f'Rekrutacja PK · wersja {VERSION}', width=490)
@@ -138,55 +227,64 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         self.current = 'login'
         root = QWidget()
         root.setObjectName('root')
-        outer = box(root, horizontal=True, margins=40, spacing=0)
+        outer = box(root, horizontal=True, margins=26, spacing=0)
         intro = QFrame()
         intro.setObjectName('hero')
-        left = box(intro, margins=48, spacing=22)
+        left = box(intro, margins=36, spacing=16)
         symbol = QLabel()
-        symbol.setPixmap(QPixmap(str(ROOT / 'assets' / 'pk.png')).scaled(72, 72, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        symbol.setStyleSheet('background: white; padding: 12px; border-radius: 14px;')
-        symbol.setFixedSize(100, 100)
+        symbol.setPixmap(QPixmap(str(ROOT / 'assets' / 'pk.png')).scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        symbol.setStyleSheet('background: white; padding: 10px; border-radius: 14px;')
+        symbol.setFixedSize(86, 86)
         symbol.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.addWidget(symbol)
         left.addWidget(label('POLITECHNIKA KRAKOWSKA', 12, '#BBD0E9', True))
-        left.addWidget(FacultyRibbon(12))
+        left.addWidget(FacultyRibbon(10))
         left.addStretch()
-        left.addWidget(label('Twoja przyszłość.\nTwój kierunek.', 46, '#FFFFFF', True, True))
-        left.addWidget(label('Wybierz studia, złóż dokumenty i śledź każdy etap swojej rekrutacji w jednym miejscu.', 18, '#C6D9EE', wrap=True))
-        left.addWidget(Journey(['Wybierz kierunek', 'Złóż zgłoszenie', 'Potwierdź miejsce'], 0, True))
+        left.addWidget(label('Panel zarządzania\nrekrutacją PK.', 36, '#FFFFFF', True, True))
+        left.addWidget(label('Konfiguruj ofertę, edytuj treści portalu webowego, udostępniaj tunel HTTPS i nadzoruj przebieg naboru.', 15, '#C6D9EE', wrap=True))
+        left.addWidget(Journey(['Uruchom serwer', 'Zarządzaj ofertą i treściami', 'Nadzoruj nabór'], 0, True))
         left.addStretch()
         authors = button('© O aplikacji', self.about)
         authors.setStyleSheet('QPushButton { background:transparent; border-color:#7595B7; color:white; text-align:left; }')
         left.addWidget(authors, alignment=Qt.AlignmentFlag.AlignLeft)
         outer.addWidget(intro, 6)
-        form_panel = QWidget()
-        right = box(form_panel, margins=56, spacing=14)
+        form_scroll, form_panel, right = scroll_page()
+        right.setContentsMargins(40, 20, 40, 20)
+        right.setSpacing(10)
         right.addStretch()
-        right.addWidget(chip('REKRUTACJA NA STUDIA'))
-        right.addWidget(label('Dobrze Cię widzieć', 30, bold=True))
-        right.addWidget(label('Zaloguj się, aby przejść do swojego panelu.', 14, MUTED, wrap=True))
-        email = field(right, 'Adres e-mail', placeholder='twoj.adres@example.com')
+        right.addWidget(chip('PANEL ADMINISTRATORA · DESKTOP'))
+        right.addWidget(label('Dobrze Cię widzieć', 28, bold=True))
+        right.addWidget(label('Aplikacja desktopowa służy administratorom. Kandydaci, goście i komisja korzystają z portalu webowego w przeglądarce.', 13, MUTED, wrap=True))
+        email = field(right, 'Adres e-mail administratora', placeholder='admin@demo.local')
         password = field(right, 'Hasło', secret=True)
-        code = field(right, 'Kod dwuetapowy, jeśli włączony', placeholder='6 cyfr z aplikacji uwierzytelniającej')
+        code_box = QWidget()
+        code_layout = box(code_box, spacing=4)
+        code = field(code_layout, 'Kod dwuetapowy (6 cyfr)', placeholder='6 cyfr z aplikacji uwierzytelniającej')
         code.setMaxLength(6)
+        code_box.hide()
+        toggle_2fa = button('+ Używam weryfikacji dwuetapowej (2FA)', secondary=True)
+        toggle_2fa.setStyleSheet('QPushButton { background:transparent; border:none; color:#003571; text-align:left; padding:2px 0; font-size:12px; } QPushButton:hover { text-decoration:underline; }')
+        def flip_2fa():
+            vis = not code_box.isVisible()
+            code_box.setVisible(vis)
+            toggle_2fa.setText('− Ukryj pole kodu 2FA' if vis else '+ Używam weryfikacji dwuetapowej (2FA)')
+            if vis:
+                code.setFocus()
+        toggle_2fa.clicked.connect(flip_2fa)
+        right.addWidget(toggle_2fa, alignment=Qt.AlignmentFlag.AlignLeft)
+        right.addWidget(code_box)
         def perform():
-            payload = {'email': email.text(), 'password': password.text(), 'code': code.text()}
+            payload = {'email': email.text(), 'password': password.text(), 'code': code.text(), 'desktop_admin_only': True}
             self.run(lambda: self.client.request('/login', payload), self.logged_in, 'Logowanie…')
-        right.addWidget(button('Zaloguj się  →', perform))
+        right.addWidget(button('Zaloguj się jako administrator  →', perform))
         password.returnPressed.connect(perform)
         code.returnPressed.connect(perform)
-        links = box(horizontal=True)
-        links.addWidget(button('Utwórz konto', self.registration, secondary=True))
-        links.addWidget(button('Odzyskaj dostęp', self.recovery, secondary=True))
-        right.addLayout(links)
-        right.addSpacing(12)
-        demo_label = label('KONTA PRZYKŁADOWE', 10, MUTED, True)
+        right.addWidget(button('Odzyskaj dostęp kodem odzyskiwania', self.recovery, secondary=True))
+        right.addSpacing(6)
+        demo_label = label('KONTO PRZYKŁADOWE', 10, MUTED, True)
         demo_label.setVisible(bool(self.demo_password))
         right.addWidget(demo_label)
-        demo = combo([('Wybierz konto…', ''), ('Anna • kandydatka', 'kandydat'),
-                      ('Michał • przyjęcie i ślubowanie', 'przyjety'), ('Klara • lista rezerwowa', 'rezerwa'),
-                      ('Jan • odrzucony wniosek', 'odrzucony'), ('Oskar • brak potwierdzenia', 'bezpotwierdzenia'),
-                      ('Maria • komisja', 'komisja'), ('Administrator', 'admin')], 'Konto przykładowe')
+        demo = combo([('Wybierz konto…', ''), ('Administrator (konto demo)', 'admin')], 'Konto przykładowe')
         def choose_demo():
             if demo.currentData():
                 email.setText(demo.currentData() + '@demo.local')
@@ -195,15 +293,26 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         demo.currentIndexChanged.connect(choose_demo)
         right.addWidget(demo)
         demo.setVisible(bool(self.demo_password))
-        right.addWidget(button('Poznaj Politechnikę bez logowania', self.guest, secondary=True))
+        portal_btn = button('Otwórz portal webowy (przeglądarka)', self.open_web_portal, secondary=True)
+        portal_btn.setIcon(line_icon('external', NAVY))
+        right.addWidget(portal_btn)
         right.addWidget(label('Projekt akademicki. Dane i terminy w kontach przykładowych są fikcyjne.', 11, MUTED, wrap=True))
         right.addWidget(self.operation_status())
         right.addStretch()
-        outer.addWidget(form_panel, 5)
+        outer.addWidget(form_scroll, 5)
         self.setCentralWidget(root)
 
     def logged_in(self, result):
+        user_info = result.get('user') or {}
+        if user_info.get('role') and user_info['role'] != 'admin':
+            QMessageBox.information(
+                self, 'Portal webowy',
+                'Aplikacja desktopowa jest przeznaczona wyłącznie dla administratorów. '
+                'Kandydaci i komisja rekrutacyjna pracują w portalu webowym w przeglądarce.'
+            )
+            return
         self.client.token = result['token']
+        self.apply_account_theme(user_info.get('theme'))
         if result.get('recovery_code'):
             self.show_recovery(result['recovery_code'])
         self.current = 'dashboard'
@@ -213,28 +322,9 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         dialog = FormDialog(self, 'Zapisz kod odzyskiwania', 'Ten jednorazowy kod pozwoli odzyskać konto bez poczty i wyłączyć utracone uwierzytelnianie dwuetapowe.')
         entry = field(dialog.form, 'Kod odzyskiwania', code)
         entry.setReadOnly(True)
-        dialog.form.addWidget(button('Kopiuj kod', lambda: QApplication.clipboard().setText(code), secondary=True))
+        dialog.form.addWidget(copy_button('Kopiuj kod', code))
         dialog.form.addWidget(label('Zachowaj go poza aplikacją. Kolejne odzyskanie dostępu utworzy nowy kod.', 13, MUTED, wrap=True))
         dialog.exec()
-
-    def registration(self):
-        d = FormDialog(self, 'Utwórz konto kandydata', 'Podaj dane identyfikacyjne i kontaktowe potrzebne komisji.', width=730)
-        inputs = {k: field(d.form, title, secret=k == 'password') for k, title in
-                  [('first_name', 'Imię'), ('last_name', 'Nazwisko'), ('email', 'Adres e-mail do logowania'),
-                   ('notification_email', 'Adres e-mail do powiadomień (opcjonalnie)'),
-                   ('password', 'Hasło (minimum 10 znaków)'), ('pesel', 'PESEL'), ('phone', 'Telefon kontaktowy')]}
-        inputs['pesel'].setMaxLength(11)
-        address = address_fields(d.form)
-        def create():
-            payload = {k: v.text() for k, v in inputs.items()}
-            payload['address'] = {key: entry.text() for key, entry in address.items()}
-            def done(result):
-                d.accept()
-                self.logged_in(result)
-            self.run(lambda: self.client.request('/register', payload), done, 'Tworzenie konta…')
-        d.buttons.addWidget(button('Utwórz konto', create))
-        d.resize(730, 790)
-        d.exec()
 
     def recovery(self):
         d = FormDialog(self, 'Odzyskaj dostęp', 'Podaj kod zapisany przy rejestracji lub włączeniu weryfikacji dwuetapowej.')
@@ -259,6 +349,7 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         return self.data.get('user', {}).get('role', 'guest')
 
     def shell(self):
+        """Buduje główną powłokę aplikacji: boczne menu nawigacyjne, górny pasek stanu oraz stos stron."""
         root = QWidget()
         root.setObjectName('root')
         layout = box(root, horizontal=True, spacing=0)
@@ -275,94 +366,129 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         brand.addWidget(icon)
         brand.addWidget(label('Rekrutacja PK\nPanel rekrutacyjny', 13, 'white', True))
         nav.addLayout(brand)
-        nav.addSpacing(14)
-        nav.addWidget(label('TWOJA PRZESTRZEŃ', 10, '#90AAC8', True))
-        entries = [('dashboard', '◈   Pulpit'), ('catalog', '▦   Kierunki studiów'), ('applications', '▤   Moje zgłoszenia'),
-                   ('timeline', '◷   Harmonogram'), ('thresholds', '≡   Progi rekrutacyjne'),
-                   ('profile', '○   Mój profil'), ('housing', 'Akademiki'), ('notifications', '◇   Powiadomienia'),
-                   ('discover', 'Odkryj PK'), ('lecturers', 'Poznaj wykładowców'),
-                   ('campus', 'Życie na PK'), ('krakow', 'Poznaj Kraków')]
+        nav.addSpacing(10)
         if self.role in ['commission', 'admin']:
-            entries = [('dashboard', '◈   Pulpit'), ('review', '▤   Weryfikacja zgłoszeń'), ('catalog', '▦   Kierunki i listy'),
-                       ('ranking', '≡   Ranking na żywo'),
-                       ('timeline', '◷   Harmonogram'), ('thresholds', '≡   Progi rekrutacyjne'), ('housing', 'Akademiki')]
-        if self.role == 'admin':
-            entries.append(('admin', '⚙   Administracja'))
-        if self.role == 'guest':
-            entries = [('discover', 'Odkryj PK'), ('catalog', 'Kierunki studiów'), ('campus', 'Życie na PK'),
-                       ('lecturers', 'Poznaj wykładowców'), ('krakow', 'Poznaj Kraków'), ('thresholds', 'Progi rekrutacyjne')]
-        if self.role in ['commission','admin']:
-            entries.append(('lecturers', 'Poznaj wykładowców'))
+            staff_entries = [('dashboard', 'Pulpit'), ('review', 'Weryfikacja zgłoszeń'), ('catalog', 'Kierunki i listy'),
+                             ('ranking', 'Ranking na żywo'), ('timeline', 'Harmonogram'),
+                             ('thresholds', 'Progi rekrutacyjne'), ('housing', 'Akademiki')]
+            if self.role == 'admin':
+                staff_entries.append(('admin', 'Administracja'))
+                sections = [
+                    ('PANEL ADMINISTRACJI', staff_entries),
+                    ('TREŚCI PORTALU', [
+                        ('discover', 'Odkryj PK'), ('lecturers', 'Poznaj wykładowców'),
+                        ('campus', 'Życie na PK'), ('krakow', 'Poznaj Kraków'),
+                    ]),
+                ]
+            else:
+                staff_entries.append(('lecturers', 'Poznaj wykładowców'))
+                sections = [('PANEL KOMISJI', staff_entries)]
+        elif self.role == 'guest':
+            sections = [('DLA KANDYDATÓW', [
+                ('discover', 'Odkryj PK'), ('catalog', 'Kierunki studiów'), ('campus', 'Życie na PK'),
+                ('lecturers', 'Poznaj wykładowców'), ('krakow', 'Poznaj Kraków'), ('thresholds', 'Progi rekrutacyjne'),
+            ])]
+        else:
+            sections = [
+                ('REKRUTACJA', [
+                    ('dashboard', 'Pulpit'), ('catalog', 'Kierunki studiów'), ('applications', 'Moje zgłoszenia'),
+                    ('timeline', 'Harmonogram'), ('thresholds', 'Progi rekrutacyjne'),
+                    ('profile', 'Mój profil'), ('housing', 'Akademiki'), ('notifications', 'Powiadomienia'),
+                ]),
+                ('POZNAJ UCZELNIĘ', [
+                    ('discover', 'Odkryj PK'), ('lecturers', 'Poznaj wykładowców'),
+                    ('campus', 'Życie na PK'), ('krakow', 'Poznaj Kraków'),
+                ]),
+            ]
         self.nav_buttons = {}
         menu_host = QWidget()
         menu_host.setObjectName('navigation-menu')
-        menu_host.setStyleSheet('QWidget#navigation-menu { background:#062B55; }')
-        menu = box(menu_host, margins=0, spacing=5)
-        for key, title in entries:
-            unread = self.data.get('unread_notifications', 0) if key == 'notifications' else 0
-            btn = NavigationButton(key, title.split('   ', 1)[-1], lambda checked=False, k=key: self.navigate(k), unread)
-            btn.setProperty('active', self.current == key)
-            self.nav_buttons[key] = btn
-            menu.addWidget(btn)
+        menu = box(menu_host, margins=0, spacing=3)
+        for sec_idx, (sec_title, entries) in enumerate(sections):
+            if sec_idx > 0:
+                menu.addSpacing(8)
+            sec_lbl = label(sec_title, 10, '#90AAC8', True)
+            sec_lbl.setContentsMargins(8, 4, 0, 2)
+            menu.addWidget(sec_lbl)
+            for key, title in entries:
+                unread = self.data.get('unread_notifications', 0) if key == 'notifications' else 0
+                btn = NavigationButton(key, title, lambda checked=False, k=key: self.navigate(k), unread)
+                btn.setProperty('active', self.current == key)
+                self.nav_buttons[key] = btn
+                menu.addWidget(btn)
         menu.addStretch()
         menu_scroll = QScrollArea()
         menu_scroll.setObjectName('navigation-scroll')
         menu_scroll.viewport().setObjectName('navigation-viewport')
-        menu_scroll.viewport().setStyleSheet('QWidget#navigation-viewport { background:#062B55; }')
         menu_scroll.setWidgetResizable(True)
         menu_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         menu_scroll.setWidget(menu_host)
-        menu_scroll.setStyleSheet('QScrollArea#navigation-scroll { border:none; background:#062B55; } '
-                                 'QScrollBar:vertical { background:#062B55; width:5px; } '
-                                 'QScrollBar::handle:vertical { background:#47698B; }')
-        nav.addWidget(menu_scroll,1)
-        if 'campaign' in self.data:
-            nav.addWidget(label('CZAS NABORU', 9, '#90AAC8', True))
-            nav.addWidget(label(date(self.data['campaign']['now']), 12, '#D8E4F3'))
-        nav.addSpacing(10)
-        user = self.data['user']
-        nav.addWidget(label(f"{user['first_name']} {user['last_name']}".strip(), 14, '#FFFFFF', True, True))
-        if self.role != 'guest':
-            nav.addWidget(label(user['role_label'], 11, '#AFC5DE'))
-            security = button('Ustawienia bezpieczeństwa', self.security)
-            security.setProperty('nav', True)
-            nav.addWidget(security)
-        out = button('←   Wyloguj' if self.role != 'guest' else '←   Logowanie', self.logout)
-        out.setProperty('nav', True)
-        nav.addWidget(out)
+        nav.addWidget(menu_scroll, 1)
+        about_small = button(f'© O aplikacji · v{VERSION}', self.about)
+        about_small.setStyleSheet('QPushButton { background:transparent; border:none; color:#9BB4D0; text-align:left; padding:5px 8px; font-size:11px; font-weight:400; } QPushButton:hover { color:white; background:#133E6D; }')
+        nav.addWidget(about_small)
         layout.addWidget(sidebar)
+
         right = QWidget()
         body = box(right, spacing=0)
         topbar = QFrame()
         topbar.setObjectName('topbar')
-        top = box(topbar, horizontal=True, margins=18)
-        heading = box(spacing=3)
-        heading.addWidget(label('SYSTEM REKRUTACJI', 11, MUTED, True))
-        operation = self.operation_status()
-        operation.setFixedHeight(2 * operation.fontMetrics().lineSpacing())
-        operation.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        heading.addWidget(operation)
-        top.addLayout(heading)
-        top.addStretch()
-        if self.data.get('campaigns'):
+        top = box(topbar, horizontal=True, margins=0, spacing=10)
+        top.setContentsMargins(18, 7, 18, 7)
+        self.clock_chip = None
+        if 'campaign' in self.data:
+            self.clock_chip = chip('Czas naboru: ' + date(self.data['campaign']['now']), NAVY, '#F0F5FC')
+            top.addWidget(self.clock_chip)
+        campaigns = self.data.get('campaigns') or []
+        if len(campaigns) > 1 and self.role != 'guest':
             editions = combo([(c['name'].removesuffix(' • demonstracja') + (' • archiwum' if c['closed'] else ''), c['id'])
-                              for c in self.data['campaigns']])
-            editions.setMaximumWidth(390)
+                              for c in campaigns], 'Edycja naboru')
+            editions.setMaximumWidth(270)
             editions.setCurrentIndex(max(0, editions.findData(self.data['campaign']['id'])))
             def change_edition():
                 selected = editions.currentData()
-                self.campaign_id = None if selected == self.data['campaigns'][0]['id'] else selected
+                self.campaign_id = None if selected == campaigns[0]['id'] else selected
                 self.filters = {}
                 self.refresh()
             editions.currentIndexChanged.connect(change_edition)
             top.addWidget(editions)
-        refresh_button = button('Odśwież', self.refresh, secondary=True)
-        refresh_button.setIcon(line_icon('refresh', NAVY))
-        top.addWidget(refresh_button)
-        top.addWidget(button('© O aplikacji', self.about, secondary=True))
+        operation = self.operation_status()
+        operation.setWordWrap(False)
+        top.addWidget(operation)
+        top.addStretch()
+
+        user = self.data['user']
+        full_name = f"{user['first_name']} {user['last_name']}".strip() or 'Gość'
+        if self.role != 'guest':
+            account_btn = button(f"{full_name}  ", secondary=True)
+            account_btn.setAccessibleName(f"Konto: {full_name} ({user['role_label']})")
+            account_menu = QMenu(account_btn)
+            header_act = QAction(f"{full_name} · {user['role_label']}", account_menu)
+            header_act.setEnabled(False)
+            account_menu.addAction(header_act)
+            account_menu.addSeparator()
+            appearance_act = QAction('Wygląd…', account_menu)
+            appearance_act.triggered.connect(self.appearance_dialog)
+            account_menu.addAction(appearance_act)
+            sec_act = QAction('Bezpieczeństwo (2FA)', account_menu)
+            sec_act.triggered.connect(self.security)
+            account_menu.addAction(sec_act)
+            ref_act = QAction('Odśwież widok (F5)', account_menu)
+            ref_act.triggered.connect(self.refresh)
+            account_menu.addAction(ref_act)
+            about_act = QAction('O aplikacji', account_menu)
+            about_act.triggered.connect(self.about)
+            account_menu.addAction(about_act)
+            account_menu.addSeparator()
+            out_act = QAction('← Wyloguj się', account_menu)
+            out_act.triggered.connect(self.logout)
+            account_menu.addAction(out_act)
+            account_btn.setMenu(account_menu)
+            top.addWidget(account_btn)
+        else:
+            top.addWidget(button('← Logowanie', self.logout, secondary=True))
         body.addWidget(topbar)
-        body.addWidget(FacultyRibbon(10))
-        self.sync_notice = label('', 12, '#A56A16', True, True)
+        self.sync_notice = label('', 12, '#8A550B', True, True)
         self.sync_notice.setContentsMargins(24, 5, 24, 5)
         self.sync_notice.hide()
         body.addWidget(self.sync_notice)
@@ -371,12 +497,16 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         body.addWidget(self.pages, 1)
         layout.addWidget(right, 1)
         self.setCentralWidget(root)
+        self._shell_signature = self._compute_shell_signature()
         self.navigate(self.current)
 
-    def navigate(self, key):
+    def navigate(self, key, *, animate_override=None):
+        """Przełącza aktywną podstronę w QStackedWidget, opcjonalnie z płynnym przejściem PageTransition."""
         previous = self.pages.currentWidget()
         animate = (previous is not None and self.pages.isVisible() and key != self.current
                    and os.environ.get('PK_REDUCE_MOTION') != '1')
+        if animate_override is not None:
+            animate = bool(animate_override) and previous is not None and self.pages.isVisible()
         if animate:
             self.page_transition.cover(previous)
         else:
@@ -398,9 +528,19 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
             self.page_transition.raise_()
             self.page_transition.reveal(self.page)
 
-    def title(self, title, description):
-        self.content.addWidget(label(title, 30, bold=True))
-        self.content.addWidget(label(description, 14, MUTED, wrap=True))
+    def title(self, title, description='', trailing=None):
+        row = box(horizontal=True, spacing=12)
+        left = box(spacing=2)
+        left.addWidget(label(title, 22, NAVY, True))
+        if description:
+            left.addWidget(label(description, 12, MUTED, wrap=True))
+        row.addLayout(left, 1)
+        if trailing is not None:
+            if hasattr(trailing, 'addWidget'):
+                row.addLayout(trailing)
+            else:
+                row.addWidget(trailing, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.content.addLayout(row)
 
 
 
@@ -473,9 +613,7 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
 
     def page_notifications(self):
         self.title('Powiadomienia', 'Decyzje komisji, wyniki i przypomnienia dotyczące Twoich zgłoszeń.')
-        if self.data['notifications']:
-            self.content.addWidget(button('Oznacz wszystkie jako przeczytane', lambda: self.mutate({'action': 'read_notifications'}), secondary=True))
-        else:
+        if not self.data['notifications']:
             self.content.addWidget(label('Nie masz nowych powiadomień.', 15, MUTED))
         for n in self.data['notifications']:
             f, l = card()
@@ -497,15 +635,20 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
                 message.setOpenExternalLinks(True)
             l.addWidget(message)
             l.addWidget(label(date(n['created_at']), 11, MUTED))
+            if not n['read']:
+                l.addWidget(button('Oznacz jako przeczytane',
+                                   lambda ident=n['id']: self.mutate({'action': 'read_notification', 'id': ident}), secondary=True))
             self.content.addWidget(f)
         self.content.addStretch()
 
 
 
-    def export(self):
-        path, _ = QFileDialog.getSaveFileName(self, 'Zapisz listę przyjętych', 'przyjeci.csv', 'CSV (*.csv)')
+    def export(self, offer_id):
+        path, _ = QFileDialog.getSaveFileName(self, 'Zapisz listę przyjętych', f'przyjeci-oferta-{offer_id}.csv', 'CSV (*.csv)')
         if path:
-            self.run(lambda: self.client.request('/export' + self.campaign_query(), binary=True), lambda data: Path(path).write_bytes(data), 'Przygotowanie eksportu…')
+            query = self.campaign_query()
+            url = f"/export{query}{'&' if query else '?'}offer_id={offer_id}"
+            self.run(lambda: self.client.request(url, binary=True), lambda data: Path(path).write_bytes(data), 'Przygotowanie eksportu…')
 
     def backup(self):
         path, _ = QFileDialog.getSaveFileName(self, 'Zapisz kopię bazy i dokumentów', 'rekrutacja-kopia.zip', 'Archiwum ZIP (*.zip)')
@@ -515,6 +658,7 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
     def publication_dialog(self, offer):
         def show(data):
             d = FormDialog(self, 'Opublikowane listy • ' + offer['name'], 'Każda wersja pozostaje w historii. Zmiana wyniku tworzy nową publikację.', 930)
+            d.buttons.addWidget(button('Pobierz listę przyjętych (CSV)', lambda: self.export(offer['id']), secondary=True))
             if not data:
                 d.form.addWidget(label('Brak opublikowanej listy.', 15, MUTED))
             for publication in data:
@@ -549,12 +693,27 @@ class MainWindow(WorkflowPages, DiscoveryPages, WorkspacePages, ProfilePages, Ho
         self.data = {}
         self.filters = {}
         self.campaign_id = None
+        self._shell_signature = None
+        self.clock_chip = None
         self.photo_cache.clear()
+        self.apply_account_theme('light')
         self.login_screen()
 
     def closeEvent(self, event):
+        """Blokuje zamknięcie w trakcie aktywnej operacji oraz sprząta tunel HTTPS i sesje HTTP."""
         if self.busy:
             QMessageBox.information(self, 'Trwa operacja', 'Poczekaj na zakończenie bieżącej operacji przed zamknięciem programu.')
             event.ignore()
             return
+        if self.tunnel is not None:
+            try:
+                self.tunnel.stop()
+            except Exception:
+                pass
+            self.tunnel = None
+            self.public_url = ''
+        try:
+            self.client.close()
+        except Exception:
+            pass
         event.accept()

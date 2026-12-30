@@ -1,9 +1,11 @@
+"""Karta wdrożeniowa po przyjęciu na studia z linkami do planu zajęć, aktywacji konta PK, Delty i Adapciaka."""
 from admissions.campus import ACCOUNTS, ADAPCIAK, DELTA, DEPARTMENT_PLANS, SCHEDULES
 from .discover import website
 from .widgets import MUTED, NAVY, box, card, chip, label
 
 
 def onboarding(offer):
+    """Tworzy kartę z kolejnymi krokami dla kandydata przyjętego na uruchomiony kierunek studiów."""
     launched = offer['state'] == 'launched'
     panel, body = card(18)
     body.addWidget(chip('Kierunek uruchomiony' if launched else 'Minimum uruchomienia osiągnięte', '#146451', '#E4F3EC'))

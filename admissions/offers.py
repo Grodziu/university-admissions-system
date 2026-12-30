@@ -1,13 +1,65 @@
-"""Editing the catalogue before the first round of an edition."""
+"""Katalog kierunków: powiązania między ofertami oraz edycja warunków przed pierwszą turą."""
 from django.db import transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from .domain import number
 from .models import AllowedProfession, AllowedSubject, Campaign, Faculty, Offer, Program
-from .services import audit, locked_offer, require_staff
+from .services import audit, current_campaign, locked_offer, require_staff
+
+
+def related_offers(source, candidate=None):
+    """Wybiera do trzech innych kierunków. Powiązanie wynika z warunków ofert."""
+    campaign = current_campaign() if source.campaign.closed else source.campaign
+    if not campaign or campaign.closed:
+        return []
+    now = campaign.now()
+    round_ = campaign.rounds.filter(degree=source.degree, application_end__gt=now).order_by('start').first()
+    if not round_:
+        return []
+
+    peers = (campaign.offers.filter(degree=source.degree, state='open').exclude(program=source.program)
+             .select_related('program__faculty'))
+    if getattr(candidate, 'role', None) == 'candidate':
+        applied = candidate.applications.filter(offer__campaign=campaign, offer__degree=source.degree).values('offer__program_id')
+        peers = peers.exclude(program_id__in=applied)
+
+    professions, subjects = set(), set()
+    if source.degree == 'I':
+        professions = set(source.allowed_professions.values_list('name', flat=True))
+        subjects = set(source.allowed_subjects.values_list('subject', flat=True)) - {'matematyka'}
+        peers = peers.prefetch_related('allowed_professions', 'allowed_subjects')
+    by_profession, by_subject, by_faculty = [], [], []
+    for offer in peers:
+        shared_professions = sorted(professions.intersection(p.name for p in offer.allowed_professions.all())) if professions else []
+        shared_subjects = sorted(subjects.intersection(s.subject for s in offer.allowed_subjects.all())) if subjects else []
+        if shared_professions:
+            by_profession.append((offer, 'Wspólne kwalifikacje zawodowe', shared_professions))
+        elif shared_subjects:
+            by_subject.append((offer, 'Wspólne przedmioty rozszerzone', shared_subjects))
+        elif offer.program.faculty_id == source.program.faculty_id:
+            by_faculty.append((offer, 'Ten sam wydział', []))
+
+    choices = sorted(by_profession or by_subject or by_faculty, key=lambda row: (
+        -len(row[2]), row[0].mode != source.mode, row[0].program.name.casefold(), row[0].pk,
+    ))
+    opens_later = now < round_.start
+    date = timezone.localtime(round_.start if opens_later else round_.application_end)
+    registration = f"Zapisy {'od' if opens_later else 'do'} {date:%d.%m.%Y, %H:%M}"
+    hits = {}
+    for offer, reason, shared in choices:
+        hits.setdefault(offer.program_id, {
+            'id': offer.pk, 'name': offer.program.name, 'mode_label': offer.get_mode_display(),
+            'faculty': offer.program.faculty.code, 'color': offer.program.faculty.color,
+            'reason': reason, 'shared': shared, 'registration': registration,
+        })
+        if len(hits) == 3:
+            break
+    return list(hits.values())
 
 
 def planning_open(campaign, degree):
+    """Sprawdza, czy dla danego stopnia nie rozpoczęła się jeszcze pierwsza tura w otwartej edycji."""
     return not campaign.closed and any(round_.number == 1 and round_.degree == degree and campaign.now() < round_.start
                                        for round_ in campaign.rounds.all())
 
@@ -20,6 +72,7 @@ def _choices(data, key, existing, legal):
 
 
 def save_terms(offer, data):
+    """Waliduje i zapisuje parametry oferty (limity, opłaty, czesne, portfolio, przedmioty i zawody)."""
     minimum = number(data.get('minimum',offer.minimum),1,2000)
     capacity = number(data.get('capacity',offer.capacity),minimum,2000)
     if minimum != int(minimum) or capacity != int(capacity):
@@ -48,6 +101,7 @@ def save_terms(offer, data):
 
 @transaction.atomic
 def configure_offer(user, data):
+    """Aktualizuje parametry istniejącej oferty w fazie planowania (przed pierwszym zgłoszeniem)."""
     require_staff(user)
     offer = locked_offer(data['offer_id'])
     if not planning_open(offer.campaign,offer.degree) or offer.applications.exists():
@@ -59,6 +113,7 @@ def configure_offer(user, data):
 
 @transaction.atomic
 def create_offer(user, data):
+    """Tworzy nową ofertę (i opcjonalnie nowy kierunek) przed startem pierwszej tury danego stopnia."""
     require_staff(user)
     campaign = Campaign.objects.select_for_update().get(pk=data['campaign_id'])
     faculty = Faculty.objects.get(pk=data['faculty_id'])

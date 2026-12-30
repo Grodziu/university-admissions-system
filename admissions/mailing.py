@@ -1,4 +1,4 @@
-"""Save alerts with their e-mail delivery and process the queue on the server."""
+"""Zapisywanie powiadomień wraz z kolejką wysyłki e-mail oraz jej asynchroniczne przetwarzanie na serwerze."""
 from contextlib import contextmanager
 from datetime import timedelta
 import logging
@@ -17,6 +17,7 @@ MAX_ATTEMPTS = 5
 
 @transaction.atomic
 def record_notifications(notifications):
+    """Zapisuje zbiorczo powiadomienia w aplikacji i kolejkuje ich kopie e-mail dla aktywnych odbiorców."""
     rows = Notification.objects.bulk_create(notifications, batch_size=250)
     if settings.PK_MAIL_ENABLED and rows:
         addresses = dict(CandidateContact.objects.filter(user_id__in={n.user_id for n in rows}, user__is_active=True)
@@ -28,6 +29,7 @@ def record_notifications(notifications):
 
 @transaction.atomic
 def deliver_next():
+    """Pobiera jedno oczekujące zlecenie (`SKIP LOCKED`), sprawdza zgodę odbiorcy i wysyła z ponowieniem wykładniczym."""
     delivery = (EmailDelivery.objects.select_for_update(skip_locked=True, of=('self',))
                 .select_related('notification')
                 .filter(state=EmailDelivery.State.PENDING, available_at__lte=timezone.now())
@@ -64,6 +66,7 @@ def deliver_next():
 
 
 def dispatch(stop):
+    """Pętla wątku roboczego przetwarzającego kolejkę e-mail aż do ustawienia zdarzenia zatrzymania."""
     try:
         while not stop.is_set():
             close_old_connections()
@@ -81,6 +84,7 @@ def dispatch(stop):
 
 @contextmanager
 def email_dispatcher():
+    """Menedżer kontekstu uruchamiający i czysto zatrzymujący wątek wysyłki e-mail w czasie życia serwera."""
     if not settings.PK_MAIL_ENABLED:
         yield
         return

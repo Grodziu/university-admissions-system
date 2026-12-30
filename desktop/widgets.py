@@ -1,15 +1,21 @@
+"""Wspólny zestaw kontrolek Qt, stylów QSS, wektorowych ikon liniowych oraz pomocników układu."""
 from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QTimer, QPropertyAnimation
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QPixmap, QIcon, QPainterPath, QPolygonF, QLinearGradient, QPalette
-from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout, QPushButton,
+from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout, QPushButton,
     QLineEdit, QComboBox, QTableWidget, QHeaderView, QAbstractItemView, QTableWidgetItem,
     QScrollArea, QSizePolicy, QListView, QGraphicsOpacityEffect, QStyle, QStyledItemDelegate)
+from shiboken6 import isValid
+
+from .theme import dark_text, dark_tint, set_themed_style, theme_value
 
 NAVY = '#003571'
-MUTED = '#64758B'
+MUTED = '#55667C'
+BORDER = '#D4DFEC'
 PAGE_BACKGROUND = '#F3F6FB'
 
 
 def line_icon(name, color='#C2D1E4'):
+    """Generuje wektorową ikonę liniową (24×24 px) dla nawigacji i przycisków aplikacji."""
     pixmap = QPixmap(24, 24)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
@@ -82,31 +88,61 @@ STYLE = '''
 QWidget { font-family: "Segoe UI"; font-size: 13px; color: #1D2D46; }
 QMainWindow, QWidget#root { background: #F3F6FB; }
 QFrame#sidebar { background: #062B55; border: none; }
+QWidget#navigation-menu, QWidget#navigation-viewport, QScrollArea#navigation-scroll { background:#062B55; }
+QScrollArea#navigation-scroll QScrollBar:vertical { background:#062B55; width:5px; }
+QScrollArea#navigation-scroll QScrollBar::handle:vertical { background:#47698B; }
 QFrame#card { background: white; border: 1px solid #E1E7F0; border-radius: 14px; }
 QFrame#hero { background: #003571; border-radius: 18px; }
 QFrame#topbar { background: white; border-bottom: 1px solid #E4EAF2; }
+QFrame#cmsBar { background:#F6F9FD; border:1px solid #E1EAF4; border-radius:11px; }
+QFrame#cmsBar[editing="true"] { background:#EAF2FA; border-color:#C1D7EE; }
+QFrame#cmsShortcut, QFrame#dormRow, QFrame#tuitionPanel {
+    background:#F8FAFD; border:1px solid #E1EAF4; border-radius:10px;
+}
+QFrame#slideTile, QFrame#assetTile { background:white; border:1px solid #DCE6F2; border-radius:11px; }
+QFrame#assetTile[activeAsset="true"] { border:2px solid #003571; }
+QFrame#tagPill { background:#EAF2FA; border:1px solid #C6D8EC; border-radius:13px; }
 QLabel { background: transparent; border: none; }
-QLabel#muted { color: #64758B; }
-QPushButton { background: #003571; color: white; border: 1px solid #003571; border-radius: 8px; padding: 10px 18px; font-weight: 600; min-height: 20px; }
+QLabel#muted { color: #55667C; }
+QPushButton { background: #003571; color: white; border: 1px solid #003571; border-radius: 8px; padding: 9px 16px; font-weight: 600; min-height: 20px; }
 QPushButton:hover { background: #124C8C; border-color: #124C8C; }
 QPushButton:pressed { background: #002853; }
-QPushButton:disabled { background: #E1E7F0; color: #78869B; border-color: #E1E7F0; }
+QPushButton:disabled { background: #E1E7F0; color: #5E6E82; border-color: #D2DCE9; }
 QPushButton:focus { border: 2px solid #E3A832; }
 QPushButton[secondary="true"] { background: white; color: #003571; border: 1px solid #CFD9E6; }
 QPushButton[secondary="true"]:hover { background: #EFF5FD; border-color: #9FB9D6; }
+QPushButton[compact="true"] { padding: 4px 0px; font-size: 14px; font-weight: 700; min-height: 24px; }
 QPushButton[danger="true"] { background: #FFF3F2; color: #A73535; border-color: #EFCDCA; }
-QPushButton[nav="true"] { text-align: left; background: transparent; border: none; color: #C2D1E4; padding: 9px 14px; border-radius: 9px; font-weight: 500; }
+QPushButton[nav="true"] { text-align: left; background: transparent; border: none; color: #C2D1E4; padding: 8px 13px; border-radius: 9px; font-weight: 500; }
 QPushButton[nav="true"]:hover { background: #133E6D; color: white; }
 QPushButton[active="true"] { background: #234D79; color: white; font-weight: 600; }
+QMenu { background: white; border: 1px solid #CFD9E6; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 8px 18px; border-radius: 6px; color: #1D2D46; }
+QMenu::item:selected { background: #EFF5FD; color: #003571; }
+QMenu::item:disabled { color: #55667C; }
+QMenu::separator { height: 1px; background: #E4EAF2; margin: 5px 8px; }
+QTabWidget::pane { border: none; background: transparent; padding-top: 12px; }
+QTabBar::tab { background: #EAF0F7; color: #364B63; border: 1px solid #D6E0EC; border-radius: 8px; padding: 8px 16px; margin-right: 6px; font-weight: 600; }
+QTabBar::tab:selected { background: #003571; color: white; border-color: #003571; }
+QTabBar::tab:hover:!selected { background: #DCE7F5; color: #003571; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit { background: white; border: 1px solid #CCD7E5; border-radius: 7px; padding: 9px 11px; selection-background-color: #003571; selection-color: white; min-height: 20px; }
 QLineEdit:focus, QComboBox:focus, QTextEdit:focus { border: 2px solid #3D7BBA; }
-QLineEdit:disabled { background: #EAF0F7; color: #65768B; }
+QLineEdit:disabled, QDateTimeEdit:disabled { background: #EAF0F7; color: #65768B; }
+QDateTimeEdit { background: white; border: 1px solid #CCD7E5; border-radius: 7px; padding: 5px 10px; min-height: 26px; selection-background-color: #003571; selection-color: white; }
+QDateTimeEdit:focus { border: 2px solid #3D7BBA; }
+QDateTimeEdit::drop-down { border: none; width: 24px; subcontrol-origin: padding; subcontrol-position: top right; }
+QCalendarWidget QWidget { alternate-background-color: #F4F7FB; }
+QCalendarWidget QToolButton { color: #003571; font-weight: 600; background: transparent; border: none; padding: 4px 8px; border-radius: 6px; }
+QCalendarWidget QToolButton:hover { background: #E7F0FA; }
+QCalendarWidget QAbstractItemView:enabled { color: #1D2D46; background: white; selection-background-color: #003571; selection-color: white; }
 QComboBox { combobox-popup: 0; padding-right: 25px; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox::down-arrow { image: none; }
 QComboBox QAbstractItemView { background: white; color: #1D2D46; selection-background-color: #003571; selection-color: white; border: 1px solid #CBD7E8; outline: 0; padding: 4px; }
 QComboBox QAbstractItemView::item { min-height: 30px; padding: 4px 10px; }
 QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: #003571; color: white; }
+QListWidget { background:white; border:1px solid #CCD7E5; border-radius:7px; }
+QListWidget::item { padding:5px; }
 QScrollArea { border: none; background: transparent; }
 QScrollBar:vertical { background: #F3F6FB; width: 9px; margin: 2px; }
 QScrollBar::handle:vertical { background: #C1CDDC; min-height: 30px; border-radius: 4px; }
@@ -129,7 +165,9 @@ def label(text, size=13, color=None, bold=False, wrap=False):
     font = QFont('Segoe UI', size)
     font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
     item.setFont(font)
-    item.setStyleSheet(f'font-size: {size}px; color: {color or "#1D2D46"}; font-weight: {600 if bold else 400};')
+    color = color or '#1D2D46'
+    font_style = f'font-size: {size}px; font-weight: {600 if bold else 400};'
+    set_themed_style(item, f'{font_style} color: {color};', f'{font_style} color: {dark_text(color)};')
     return item
 
 
@@ -144,7 +182,25 @@ def button(text, callback=None, secondary=False, danger=False):
     return item
 
 
+def copy_button(text, value_fn, secondary=True):
+    """Przycisk kopiowania do schowka z chwilowym potwierdzeniem wizualnym (heurystyka widoczności stanu)."""
+    btn = button(text, secondary=secondary)
+
+    def handle():
+        val = value_fn() if callable(value_fn) else value_fn
+        if not val:
+            return
+        QApplication.clipboard().setText(str(val))
+        btn.setText('Skopiowano ✓')
+        QTimer.singleShot(1800, lambda: btn.setText(text) if isValid(btn) else None)
+
+    btn.clicked.connect(handle)
+    return btn
+
+
 class NavigationButton(QPushButton):
+    """Przycisk menu bocznego z ikoną i licznikiem nieodczytanych powiadomień."""
+
     def __init__(self, key, title, callback, unread=0):
         super().__init__(title)
         self.unread = unread
@@ -165,8 +221,17 @@ class NavigationButton(QPushButton):
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor('#FF575F'))
-            painter.drawEllipse(QPointF(self.width() - 17, self.height() / 2), 4.5, 4.5)
+            font = self.font()
+            font.setPointSize(8)
+            font.setBold(True)
+            painter.setFont(font)
+            text = str(self.unread)
+            width = max(20, painter.fontMetrics().horizontalAdvance(text) + 10)
+            badge = QRectF(self.width() - width - 8, (self.height() - 20) / 2, width, 20)
+            painter.setBrush(QColor(theme_value('#FFE0E6', '#68364C')))
+            painter.drawRoundedRect(badge, 10, 10)
+            painter.setPen(QColor(theme_value('#861633', '#FFCDD9')))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
 
 
 def box(parent=None, spacing=12, margins=0, horizontal=False):
@@ -183,8 +248,11 @@ def card(margins=22):
 
 
 def chip(text, color='#003571', background='#EAF1FA'):
-    item = label(text, 11, color, True)
-    item.setStyleSheet(f'color: {color}; background: {background}; border-radius: 5px; padding: 5px 8px; font-size: 11px; font-weight: 600;')
+    item = QLabel(str(text))
+    item.setTextFormat(Qt.TextFormat.PlainText)
+    style = 'border-radius: 5px; padding: 5px 8px; font-size: 11px; font-weight: 600;'
+    set_themed_style(item, f'{style} color: {color}; background: {background};',
+                     f'{style} color: {dark_text(color)}; background: {dark_tint(color, .28)};')
     item.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     return item
 
@@ -201,11 +269,13 @@ def field(layout, title, value='', placeholder='', secret=False):
 
 
 class SelectBox(QComboBox):
+    """Rozwijana lista QComboBox z własną, czysto rysowaną strzałką wskaźnika."""
+
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(MUTED), 1.5))
+        p.setPen(QPen(QColor(theme_value(MUTED, '#AABDD3')), 1.5))
         x, y = self.width() - 15, self.height() / 2
         p.drawPolyline(QPolygonF([QPointF(x-4, y-2), QPointF(x, y+2), QPointF(x+4, y-2)]))
 
@@ -217,12 +287,6 @@ def combo(items, label_text=''):
     view.setUniformItemSizes(True)
     item.setView(view)
     item.setMaxVisibleItems(8)
-    palette = item.view().palette()
-    for group in [QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive]:
-        palette.setColor(group, QPalette.ColorRole.Highlight, QColor(NAVY))
-        palette.setColor(group, QPalette.ColorRole.HighlightedText, QColor('white'))
-        palette.setColor(group, QPalette.ColorRole.Text, QColor('#1D2D46'))
-    item.view().setPalette(palette)
     item.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     item.setMinimumContentsLength(9)
     item.setMinimumWidth(100)
@@ -240,21 +304,28 @@ class RowDelegate(QStyledItemDelegate):
 
 
 def table(headers, rows, stretch=0):
+    """Tworzy stylowaną tabelę QTableWidget tylko do odczytu z wyłączonym rysowaniem podczas wsadowego wypełniania."""
     view = QTableWidget(len(rows), len(headers))
+    view.setUpdatesEnabled(False)
+    view.blockSignals(True)
     view.setHorizontalHeaderLabels(headers)
     view.verticalHeader().hide()
-    view.verticalHeader().setDefaultSectionSize(48)
+    view.verticalHeader().setDefaultSectionSize(44)
     view.setAlternatingRowColors(True)
     view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     view.setItemDelegate(RowDelegate(view))
     view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     view.setShowGrid(False)
-    view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    view.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
+    hdr = view.horizontalHeader()
+    hdr.setResizeContentsPrecision(25)
+    hdr.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    hdr.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     for r, row in enumerate(rows):
         for c, value in enumerate(row):
             view.setItem(r, c, QTableWidgetItem(str(value)))
+    view.blockSignals(False)
+    view.setUpdatesEnabled(True)
     return view
 
 
@@ -265,12 +336,15 @@ def scroll_page():
     body = QWidget()
     body.setObjectName('pageBody')
     body.setStyleSheet('QWidget#pageBody { background: transparent; }')
-    layout = box(body, spacing=22, margins=30)
+    layout = box(body, spacing=14, margins=0)
+    layout.setContentsMargins(24, 14, 24, 20)
     scroll.setWidget(body)
     return scroll, body, layout
 
 
 class Journey(QWidget):
+    """Poziomy wskaźnik kroków (stepper) prezentujący kolejne etapy procesu na ekranie logowania."""
+
     def __init__(self, stages, current=0, dark=False):
         super().__init__()
         self.stages, self.current, self.dark = stages, current, dark

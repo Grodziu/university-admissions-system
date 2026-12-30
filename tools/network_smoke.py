@@ -1,4 +1,4 @@
-"""Concurrent real HTTPS clients against an isolated demonstration server."""
+"""Test równoległych klientów HTTPS na izolowanym serwerze demonstracyjnym (CA, zegar, publikacja, nowa edycja)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -11,6 +11,7 @@ from portable import DATA,ROOT,config
 from networking import connection_profile,import_profile
 from desktop.client import Client,ApiError
 
+# Weryfikacja, że profil połączenia nie ujawnia haseł oraz że prywatne CA wymaga jawnego zaufania.
 port=int(os.environ.get('PK_TEST_PORT','58433'))
 profile=DATA/'test-connection.json'
 profile.write_text(json.dumps(connection_profile('127.0.0.1',port)),'utf-8')
@@ -22,9 +23,11 @@ try:
 except requests.exceptions.SSLError:
     pass
 def login(role):
+    """Tworzy klienta HTTPS i loguje wybraną rolę demonstracyjną na zaufanym certyfikacie CA."""
     c=Client(url,verify=trust)
     c.token=c.request('/login',{'email':role+'@demo.local','password':config()['demo_password']})['token']
     return c
+# Równoległe logowanie 12 klientów, idempotentne tworzenie szkicu i synchronizacja współdzielonego zegara.
 with ThreadPoolExecutor(max_workers=12) as pool:
     clients=list(pool.map(login,['kandydat']*4+['komisja']*4+['admin']*4))
 candidate,commission,admin=clients[0],clients[4],clients[8]
@@ -46,6 +49,7 @@ try:
     raise AssertionError('Stale form bypassed server deadline')
 except ApiError as e:
     assert 'Termin' in str(e) or 'zakończ' in str(e) or 'zamknię' in str(e)
+# Równoległa publikacja rankingu (tworzona dokładnie raz), ślubowanie oraz równoległe otwarcie nowej edycji.
 target=next(o for o in catalog if o['name']=='Informatyka' and o['degree']=='I' and o['mode']=='S')
 with ThreadPoolExecutor(max_workers=4) as pool:
     pubs=list(pool.map(lambda c:c.request('/action',{'action':'publish','offer_id':target['id']}),clients[4:8]))

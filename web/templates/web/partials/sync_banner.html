@@ -1,0 +1,15 @@
+<div id="sync-container"
+     hx-get="/sync?rev={{ current_rev }}&unread={{ unread }}"
+     hx-trigger="every 5s"
+     hx-swap="outerHTML"
+     data-background-poll
+     data-sync-changed="{{ changed|yesno:'1,0' }}"
+     data-sync-new-unread="{{ has_new_unread|yesno:'1,0' }}"
+     data-sync-role="{{ role }}"
+     data-sync-title="{{ toast_title }}"
+     data-sync-body="{{ toast_body }}"
+     data-sync-href="{{ toast_href }}"
+     data-sync-label="{{ toast_label }}"></div>
+{% if role == 'candidate' %}
+<span id="nav-unread-badge" hx-swap-oob="true" class="nav-count" title="Nieprzeczytane powiadomienia: {{ unread }}"{% if not unread %} hidden{% endif %}>{{ unread }}</span>
+{% endif %}

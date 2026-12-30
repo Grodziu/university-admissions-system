@@ -1,4 +1,4 @@
-"""Public PK campus and onboarding references used by the server and desktop."""
+"""Publiczne dane odniesienia o kampusie PK, akademikach i zasobach startowych dla serwera i aplikacji desktopowej."""
 
 DORMS = (
     ('DS1', 'Rumcajs', 'Skarżyńskiego 3', 'Pokoje jedno- i dwuosobowe. Dom otaczają tereny zielone osiedla.', 450, '50.084792', '19.996731'),

@@ -116,3 +116,23 @@ Client HTTP → admissions.api → services/profiles/offers/housing → domain/p
 N07 zastąpiono prostym odbiorem: świeża edycja demonstracyjna, 58 ofert, jeden klient lokalny, 5 żądań rozgrzewki i 30 mierzonych GET /api/catalog, p95 nearest-rank ≤ 2000 ms. Pomiar obejmuje HTTP/HTTPS i dekodowanie JSON, bez rysowania GUI. Liczbę zgłoszeń i sprzęt zapisuje test. Cel 50 równoczesnych sesji/100 tys. zgłoszeń wycofano z tego wymagania decyzją zespołu 17.11.2026. Eksperymenty SQL na 100 tys. wierszy pozostają odrębne.
 
 Testy migracji, wszystkich reguł, współbieżności, przebiegu przez klienta, TLS, kopii i odtwarzania są warunkami przyjęcia zmiany. Odbiór w fizycznej sieci dwóch laptopów pozostaje oddzielną czynnością wdrożeniową.
+
+## ADR-06. Ewolucja i dekompozycja monolitu na 4 mikroserwisy + Apache Kafka (v2.0)
+
+Wersja 1.0 (ADR-02) świadomie startowała jako monolit modułowy. W kolejnej iteracji — przy zachowaniu pełnej wstecznej zgodności lokalnego pakietu Windows i 6NF schematu bazy (N02/N10) — przeprowadzono stopniową dekompozycję (wzorzec *Strangler Fig*) na **4 niezależnie budowane, wersjonowane i wdrażane mikroserwisy kontenerowe** oraz komunikację zdarzeniową przez **Apache Kafka 3.9 (KRaft)**:
+
+1. `pk-api-gateway` (`microservices/api-gateway/`, `v1.0.0`) — punkt wejścia (Entry Point): routing, `X-Request-ID`, brzegowy rate-limiting (`429`), nagłówki OWASP, agregacja `/gateway/health` i metryki P95 `/gateway/metrics`.
+2. `pk-web-client` (`microservices/client-service/`, `v1.0.0`) — niezależny mikroserwis części klienckiej (**zero dostępu do baz danych**; wywołuje wyłącznie `pk-api-gateway`).
+3. `pk-admissions-core` (`microservices/admissions-service/`, `v1.1.0`) — jądro domenowe z własną bazą PostgreSQL 17 (`admissions-db-net`) oraz bezpiecznym transakcyjnie producentem Kafki (`admissions/kafka_events.py` przez `transaction.on_commit`).
+4. `pk-notification-audit` (`microservices/notification-audit-service/`, `v1.0.0`) — niezależny konsument Kafki z własną bazą danych (*Database per Service*, `audit-db-net`), idempotencją po `event_id`, obsługą `pk.admissions.dlq` i pomiarem opóźnień End-to-End w ms.
+
+Pełny opis rozumowania dekompozycji oraz katalog wszystkich **12 docelowych mikroserwisów całej uczelni** (4 zaimplementowane + 8 zaprojektowanych) znajduje się w [ARCHITEKTURA-MIKROSERWISY.md](ARCHITEKTURA-MIKROSERWISY.md) oraz na diagramach [mikroserwisy-kafka.puml](models/mikroserwisy-kafka.puml) i [klasy-mikroserwisy.puml](models/klasy-mikroserwisy.puml).
+
+## ADR-07. Konteneryzacja dedykowana pod konkretnego klienta
+
+Rozwijając ADR-03, jako docelowy model komercjalizacji i skalowania na wiele uczelni przyjęto **uruchamianie dedykowanych, w pełni odizolowanych stosów kontenerów per klient** ([../docker-compose.tenant.yml](../docker-compose.tenant.yml), [../tools/provision_tenant.py](../tools/provision_tenant.py), [konteneryzacja-klient.puml](models/konteneryzacja-klient.puml)). Każdy klient otrzymuje niezależne sieci Docker, odrębne bazy PostgreSQL (izolacja RODO), własne wolumeny plików oraz możliwość przypięcia indywidualnej wersji obrazu mikroserwisu.
+
+Dodatkowe dokumenty uzupełniające:
+- [ARCHITEKTURA-MIKROSERWISY.md](ARCHITEKTURA-MIKROSERWISY.md) — pełna architektura mikroserwisów i Apache Kafka;
+- [CYKL-ZYCIA-I-TESTOWANIE.md](CYKL-ZYCIA-I-TESTOWANIE.md) — 6 etapów SDLC, uzasadnienie testowania, rejestr poprawek po testach i CI/CD;
+- [KONTEKST-BIZNESOWY-I-RYZYKA.md](KONTEKST-BIZNESOWY-I-RYZYKA.md) — wartość biznesowa, interesariusze, mapa drogowa i rozszerzona analiza ryzyk.

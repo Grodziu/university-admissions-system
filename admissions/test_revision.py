@@ -1,4 +1,4 @@
-"""Regression cases for network state, enrollment and commission improvements."""
+"""Testy regresyjne wersji stanu, premii, zdjęć profilowych, ślubowania, operacji zbiorczych i TOTP."""
 from decimal import Decimal
 from unittest.mock import patch
 import pyotp
@@ -17,6 +17,7 @@ from .identity import demo_pesel
 
 
 class RevisionTests(Fixture, TestCase):
+    """Weryfikuje kontrolę rewizji, katalog premii, zamrażanie zdjęć, PESEL, podgląd wsadowy i wyłączanie TOTP."""
     def setUp(self):
         self.setup_data()
 

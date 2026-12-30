@@ -1,23 +1,30 @@
+"""Okna wyboru trybu pracy aplikacji desktopowej oraz łączenia z serwerem zespołu (LAN / HTTPS)."""
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog
 from .client import asynchronously
 from .widgets import box, label, button, combo, field, MUTED
 from .visuals import FacultyRibbon
-from portable import DATA
-from networking import (connect_team_server, discover_team_servers, import_profile,
-                        parse_team_address, read_profile, reconnect_team_server)
+from networking import (connect_server, discover_team_servers, parse_server_target,
+                        reconnect_team_server, saved_public_server_url)
 
 
 class TeamConnectionDialog(QDialog):
+    """Okno wyszukiwania serwerów w sieci LAN (z parowaniem kodem) oraz łączenia przez publiczny link HTTPS."""
+
     def __init__(self, parent):
         super().__init__(parent)
         self.profile = None
         self.busy = False
         self.setWindowTitle('Połącz z serwerem Rekrutacji PK')
-        self.setMinimumWidth(520)
+        if not QApplication.windowIcon().isNull():
+            self.setWindowIcon(QApplication.windowIcon())
+        self.setMinimumWidth(560)
         layout = box(self, margins=26, spacing=12)
-        layout.addWidget(label('Serwer w Twojej sieci', 24, bold=True))
-        layout.addWidget(label('Połączcie oba komputery z tą samą siecią. Przy pierwszym połączeniu użyj kodu z panelu administratora serwera.', 13, MUTED, wrap=True))
+        layout.addWidget(label('Połącz z serwerem PK', 24, bold=True))
+        layout.addWidget(label(
+            'W sieci lokalnej wybierz znaleziony serwer i przy pierwszym połączeniu wpisz kod z panelu serwera. '
+            'Przez Internet (tunel Cloudflare / Tailscale) wystarczy sam link https://… bez kodu i bez plików.',
+            13, MUTED, wrap=True))
         self.status = label('Wyszukiwanie serwerów PK…', 13, MUTED, wrap=True)
         self.status.setMinimumHeight(44)
         layout.addWidget(self.status)
@@ -28,9 +35,12 @@ class TeamConnectionDialog(QDialog):
         self.refresh = button('Szukaj ponownie', lambda: self._search(False), secondary=True)
         row.addWidget(self.refresh)
         layout.addLayout(row)
-        self.address = field(layout, 'Adres ręczny (opcjonalnie)', placeholder='Adres IPv4 lub adres:port')
-        self.address.setMaxLength(80)
-        self.code = field(layout, 'Kod połączenia (przy pierwszym uruchomieniu)', placeholder='XXXX-XXXX-XXXX-XXXX')
+        self.address = field(layout, 'Adres ręczny LAN lub link HTTPS (opcjonalnie)',
+                             saved_public_server_url(),
+                             placeholder='np. 192.168.1.20:58443 albo https://nazwa.trycloudflare.com')
+        self.address.setMaxLength(160)
+        self.code = field(layout, 'Kod połączenia (tylko przy pierwszym połączeniu w LAN)',
+                          placeholder='XXXX-XXXX-XXXX-XXXX')
         self.code.setMaxLength(40)
         actions = box(horizontal=True)
         actions.addStretch()
@@ -43,7 +53,21 @@ class TeamConnectionDialog(QDialog):
         self._update_buttons()
         QTimer.singleShot(0, self._search)
 
+    def _is_public_address(self):
+        raw = self.address.text().strip()
+        if not raw:
+            return False
+        try:
+            return parse_server_target(raw)[0] == 'public_https'
+        except ValueError:
+            return False
+
     def _update_buttons(self):
+        public_tls = self._is_public_address()
+        self.code.setEnabled(not self.busy and not public_tls)
+        self.code.setPlaceholderText(
+            'Nie wymagany — certyfikat HTTPS weryfikowany automatycznie' if public_tls else 'XXXX-XXXX-XXXX-XXXX'
+        )
         self.refresh.setEnabled(not self.busy)
         self.connect.setEnabled(not self.busy and bool(self.address.text().strip() or self.servers.currentData()))
 
@@ -53,6 +77,7 @@ class TeamConnectionDialog(QDialog):
         self._update_buttons()
 
     def _search(self, try_saved=True):
+        """Asynchronicznie próbuje wznowić zapisane połączenie lub wykrywa serwery w sieci lokalnej."""
         self._start('Sprawdzanie zapamiętanego połączenia i wyszukiwanie serwerów PK…' if try_saved
                     else 'Wyszukiwanie serwerów PK…')
 
@@ -71,24 +96,24 @@ class TeamConnectionDialog(QDialog):
             return
         self.servers.clear()
         for host, port in servers:
-            self.servers.addItem(f'PK · {host}:{port}', (host, port))
-        self.status.setText('Wybierz serwer PK.' if servers else
-                            'Nie znaleziono serwera PK. Wpisz adres z panelu serwera lub ponów wyszukiwanie.')
+            self.servers.addItem(f'PK · {host}:{port}', f'https://{host}:{port}')
+        self.status.setText('Wybierz serwer PK lub wklej link HTTPS.' if servers else
+                            'Nie znaleziono serwera PK w LAN. Wpisz adres IPv4 albo link HTTPS z panelu serwera.')
         self.busy = False
         self._update_buttons()
 
     def _connect(self):
+        address = self.address.text().strip() or self.servers.currentData()
+        if not address:
+            return
         try:
-            address = self.address.text().strip()
-            destination = parse_team_address(address) if address else self.servers.currentData()
+            kind, _, _ = parse_server_target(address)
         except ValueError as error:
             self._failed(str(error))
             return
-        if destination is None:
-            return
-        code = self.code.text()
-        self._start('Sprawdzanie certyfikatu serwera…')
-        asynchronously(lambda: connect_team_server(*destination, code), self._connected, self._failed)
+        code = '' if kind == 'public_https' else self.code.text()
+        self._start('Weryfikacja certyfikatu HTTPS serwera…')
+        asynchronously(lambda: connect_server(address, code), self._connected, self._failed)
 
     def _connected(self, profile):
         if self.isVisible():
@@ -103,46 +128,33 @@ class TeamConnectionDialog(QDialog):
 
 
 def choose_mode():
+    """Wyświetla okno startowe wyboru trybu uruchomienia: lokalny, serwer dla zespołu lub klient sieciowy."""
     dialog = QDialog()
     dialog.setWindowTitle('Rekrutacja PK • sposób uruchomienia')
+    if not QApplication.windowIcon().isNull():
+        dialog.setWindowIcon(QApplication.windowIcon())
     dialog.setMinimumWidth(620)
     layout = box(dialog, margins=30, spacing=16)
     layout.addWidget(label('Jak dziś pracujesz?', 28, bold=True))
     layout.addWidget(FacultyRibbon())
-    layout.addWidget(label('Jedna baza, wspólne zgłoszenia i aktualny etap rekrutacji.', 14, MUTED, wrap=True))
+    layout.addWidget(label(
+        'Jedna baza PostgreSQL, wspólne zgłoszenia, aplikacja administratora oraz portal webowy w przeglądarce dla kandydatów i komisji.',
+        14, MUTED, wrap=True))
     selected = {}
     def pick(mode, profile=None):
         selected.update(mode=mode, profile=profile)
         dialog.accept()
     layout.addWidget(button('Na tym komputerze', lambda: pick('local')))
-    layout.addWidget(label('Samodzielna prezentacja. Serwer i baza uruchomią się automatycznie.', 12, MUTED, wrap=True))
+    layout.addWidget(label('Samodzielna demonstracja. Serwer, baza i lokalny portal webowy uruchomią się automatycznie.', 12, MUTED, wrap=True))
     layout.addWidget(button('Uruchom serwer dla zespołu', lambda: pick('host'), secondary=True))
-    layout.addWidget(label('Ten laptop przechowuje dane. Pozostaw go włączonego, gdy pracują inni.', 12, MUTED, wrap=True))
+    layout.addWidget(label('Ten komputer przechowuje bazę i udostępnia portal webowy (LAN / tunel HTTPS) oraz dostęp dla innych komputerów administratora.', 12, MUTED, wrap=True))
     def connect():
         connection = TeamConnectionDialog(dialog)
         if connection.exec():
             pick('client', connection.profile)
     layout.addWidget(button('Połącz z serwerem w sieci', connect, secondary=True))
-    def import_connection():
-        path, _ = QFileDialog.getOpenFileName(dialog, 'Plik połączenia od administratora', '', 'Połączenie (*.json)')
-        if path:
-            try:
-                pick('client', import_profile(path))
-            except (ValueError, KeyError, OSError) as error:
-                QMessageBox.warning(dialog, 'Plik połączenia', str(error))
-    layout.addWidget(button('Importuj plik połączenia', import_connection, secondary=True))
-    saved = DATA / 'client/connection.json'
-    try:
-        legacy_profile = not read_profile(saved)[0]['institution']
-    except (ValueError, OSError):
-        legacy_profile = False
-    if legacy_profile:
-        def reconnect():
-            try:
-                pick('client', import_profile(saved))
-            except (ValueError, OSError) as error:
-                QMessageBox.warning(dialog, 'Połączenie', str(error))
-        layout.addWidget(button('Połącz z ostatnio używanym serwerem', reconnect, secondary=True))
-    layout.addWidget(label('Tryb zespołowy działa we wspólnej sieci Wi-Fi, LAN lub na hotspocie, który pozwala urządzeniom się komunikować.', 12, MUTED, wrap=True))
+    layout.addWidget(label(
+        'Łączy się w sieci Wi-Fi / LAN (wykrywanie + kod przy pierwszym razie) albo przez publiczny link HTTPS (np. Cloudflare Tunnel / Tailscale) — bez przesyłania plików .json.',
+        12, MUTED, wrap=True))
     dialog.exec()
     return selected

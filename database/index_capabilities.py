@@ -1,5 +1,6 @@
-"""Executable PostgreSQL counterparts; these do not claim Oracle object equivalence."""
+"""Wykonywalne odpowiedniki mechanizmów indeksowych w PostgreSQL (bez utożsamiania z obiektami Oracle)."""
 def run(conn, rows=100000):
+    """Demonstruje Bitmap Index Scan, indeks funkcyjny reverse(), deduplikację B-tree oraz jednorazowy CLUSTER."""
     with conn.transaction(force_rollback=True):
         conn.execute("""CREATE TEMP TABLE ix_example AS
             SELECT n AS id,n %% 200 AS offer_id,lpad(n::text,12,'0') AS reference
@@ -17,7 +18,7 @@ def run(conn, rows=100000):
           FROM (VALUES ('ix_offer_btree'),('ix_offer_without_dedup')) v(name)""").fetchall())
         conn.execute('CLUSTER ix_example USING ix_offer_btree')
         clustered = conn.execute("SELECT indisclustered FROM pg_index WHERE indexrelid='ix_offer_btree'::regclass").fetchone()[0]
-        # The last physical tuple is a newly inserted smallest key: order was not maintained.
+        # Ostatnia fizyczna krotka to nowo wstawiony najmniejszy klucz: kolejność po CLUSTER nie jest utrzymywana.
         conn.execute("INSERT INTO ix_example VALUES(-1,-1,'-00000000001')")
         last = conn.execute('SELECT offer_id FROM ix_example ORDER BY ctid DESC LIMIT 1').fetchone()[0]
         assert clustered and last == -1

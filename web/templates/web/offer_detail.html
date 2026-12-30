@@ -1,0 +1,146 @@
+{% extends "web/base.html" %}
+{% block title %}{{ offer.name }} ({{ offer.degree_label }}){% endblock %}
+{% block content %}
+<a href="/kierunki" class="back-link">← Katalog kierunków</a>
+
+<section class="hero offer-hero" style="--offer-accent:{{ offer.color }};">
+  <div class="hero-bg" style="background-image:url('{{ offer.image_url }}');"></div>
+  <div class="hero-overlay"></div>
+  <div class="hero-content">
+    <div class="offer-faculty">{{ offer.faculty_name }}</div>
+    <h1>{{ offer.name }}</h1>
+    <p class="offer-mode">{{ offer.degree_label }} · {{ offer.mode_label }}</p>
+    <div class="offer-primary">
+      {% if web_role == 'candidate' and existing_app_id %}
+        <a class="btn btn-white" href="/zgloszenia/{{ existing_app_id }}">Otwórz moje zgłoszenie →</a>
+      {% elif web_role == 'candidate' and offer.open %}
+        <form method="post" action="/zgloszenia/utworz/{{ offer.id }}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-white">Utwórz zgłoszenie →</button>
+        </form>
+      {% elif web_role == 'guest' and offer.open %}
+        <a class="btn btn-white" href="/logowanie?next=/kierunki/{{ offer.id }}">Zaloguj się, aby złożyć zgłoszenie →</a>
+      {% endif %}
+      {% if offer.open %}
+        <span class="offer-deadline">Zapisy do {{ offer.application_end_fmt }}</span>
+      {% else %}
+        <span class="offer-deadline">Zapisy zamknięte</span>
+      {% endif %}
+      {% if alternatives %}<a class="offer-related-link" href="#pokrewne-kierunki">Pokrewne kierunki ↓</a>{% endif %}
+    </div>
+  </div>
+</section>
+
+{% if siblings|length > 1 %}
+  <div class="card card-tight" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+    <span style="font-weight:600; color:var(--pk-navy);">Wybierz tryb studiów dla tego kierunku:</span>
+    <div class="btn-row">
+      {% for s in siblings %}
+        {% if s.id == offer.id %}
+          <span class="chip chip-info offer-mode-selected">{{ s.mode_label }}</span>
+        {% else %}
+          <a href="/kierunki/{{ s.id }}" class="btn btn-secondary btn-sm">
+            {{ s.mode_label }}{% if s.tuition_per_semester %} ({{ s.tuition_per_semester }} zł/sem.){% endif %}
+          </a>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+{% endif %}
+
+<section class="card offer-intro">
+  <h2 class="card-title">Czego nauczysz się na tym kierunku?</h2>
+  <p>{{ offer.description }}</p>
+  {% if offer.story.lead %}<p>{{ offer.story.lead }}</p>{% endif %}
+  {% if offer.story.project or offer.story.career %}
+    <div class="offer-outcomes">
+      {% if offer.story.project %}
+        <div><h3>Przykładowy projekt</h3><p>{{ offer.story.project }}</p></div>
+      {% endif %}
+      {% if offer.story.career %}
+        <div><h3>Co po studiach?</h3><p>{{ offer.story.career }}</p></div>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+
+<div class="grid-2">
+  <div class="card">
+    <h2 class="card-title">Parametry i harmonogram oferty</h2>
+    <div class="offer-metrics">
+      <div class="card card-tight" style="margin:0; background:var(--pk-soft);">
+        <div class="field-hint">Planowany limit miejsc</div>
+        <div style="font-size:20px; font-weight:800; color:var(--pk-navy);">{{ offer.capacity }}</div>
+      </div>
+      <div class="card card-tight" style="margin:0; background:var(--pk-soft);">
+        <div class="field-hint">Minimum uruchomienia</div>
+        <div style="font-size:20px; font-weight:800; color:var(--pk-navy);">{{ offer.minimum }}</div>
+        <div class="field-hint">Potwierdzono {{ offer.confirmed }}</div>
+      </div>
+      <div class="card card-tight" style="margin:0; background:var(--pk-soft);">
+        <div class="field-hint">Opłata rekrutacyjna</div>
+        <div style="font-size:20px; font-weight:800; color:var(--pk-navy);">{{ offer.fee }} zł</div>
+      </div>
+      <div class="card card-tight" style="margin:0; background:var(--pk-soft);">
+        <div class="field-hint">Czesne za semestr</div>
+        <div style="font-size:20px; font-weight:800; color:var(--pk-navy);">{% if offer.tuition_per_semester %}{{ offer.tuition_per_semester }} zł{% else %}Bezpłatne{% endif %}</div>
+      </div>
+    </div>
+
+    <p style="margin:0 0 12px; font-size:13.5px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+      <strong>Stan naboru:</strong>
+      {% if offer.open %}
+        <span class="round-pill">
+          <span class="round-pill-dot" aria-hidden="true"></span>
+          <span class="pk-marquee-box">Tura {{ offer.round }} otwarta · do {{ offer.application_end_fmt }}</span>
+        </span>
+      {% else %}
+        <span class="round-pill round-pill--closed">
+          <span class="round-pill-dot" aria-hidden="true"></span>
+          <span class="pk-marquee-box">{{ offer.block_reason|default:"Zapisy zamknięte" }}</span>
+        </span>
+      {% endif %}
+    </p>
+    {% if offer.threatened %}
+      <div class="alert alert-warn">Liczba zainteresowanych ({{ offer.interested }}) jest poniżej minimum ({{ offer.minimum }}). Kierunek może nie zostać uruchomiony — rozważ równoległe zgłoszenie alternatywne.</div>
+    {% endif %}
+
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">Zasady rekrutacji i punktacja</h2>
+    {% if offer.degree == 'I' %}
+      <p style="font-size:13.5px;"><strong>Wzór wskaźnika:</strong> <code>WR = min(1000, 2·M + 6·P1 + 2·P2 + D)</code></p>
+      <p class="card-subtitle">Wybieramy najkorzystniejszą parę z dopuszczonych przedmiotów lub kwalifikacji. Premia D (0–50 pkt) po weryfikacji osiągnięcia.</p>
+      {% if offer.subjects %}
+        <div style="margin-bottom:10px;">
+          <div style="font-weight:600; font-size:12.5px; margin-bottom:4px;">Dopuszczone przedmioty rozszerzone:</div>
+          <div class="btn-row">{% for s in offer.subjects %}<span class="chip">{{ s }}</span>{% endfor %}</div>
+        </div>
+      {% endif %}
+      {% if offer.professions %}
+        <div style="margin-bottom:10px;">
+          <div style="font-weight:600; font-size:12.5px; margin-bottom:4px;">Dopuszczone kwalifikacje zawodowe:</div>
+          <div class="btn-row">{% for p in offer.professions %}<span class="chip chip-muted">{{ p }}</span>{% endfor %}</div>
+        </div>
+      {% endif %}
+      {% if offer.portfolio_required %}
+        <div class="alert alert-info">Portfolio jest <strong>obowiązkowe</strong>. Wyróżnione portfolio podnosi P2 do 100.</div>
+      {% elif offer.portfolio_bonus %}
+        <div class="alert alert-info">Portfolio opcjonalne — wyróżnione portfolio może podnieść P2 do 100.</div>
+      {% endif %}
+    {% elif offer.degree == 'II' %}
+      <p style="font-size:13.5px;"><strong>Kwalifikacja:</strong> wyłącznie na podstawie średniej ocen ze studiów I stopnia (skala 2,00–5,00). Wymagany dyplom studiów I stopnia.</p>
+    {% else %}
+      <p style="font-size:13.5px;"><strong>Kwalifikacja:</strong> decyduje kolejność złożenia kompletnego zgłoszenia oraz posiadanie dyplomu co najmniej I stopnia.</p>
+    {% endif %}
+
+    <div class="btn-row" style="margin-top:14px;">
+      <a class="btn btn-secondary btn-sm" href="{{ syllabus_url }}" target="_blank" rel="noopener noreferrer">Sylabusy PK ↗</a>
+      <a class="btn btn-secondary btn-sm" href="{{ informator_url }}" target="_blank" rel="noopener noreferrer">Informator ↗</a>
+      <a class="btn btn-secondary btn-sm" href="{{ fees_url }}" target="_blank" rel="noopener noreferrer">Opłaty PK ↗</a>
+    </div>
+  </div>
+</div>
+{% include 'web/partials/related_offers.html' %}
+{% endblock %}

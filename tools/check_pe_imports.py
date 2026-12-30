@@ -1,3 +1,4 @@
+"""Weryfikacja kompletności importów i eksportów PE/DLL bibliotek PySide6 w dystrybucji przenośnej."""
 from pathlib import Path
 import sys
 import pefile
@@ -10,6 +11,7 @@ root = project / 'dist' / RELEASE / 'RekrutacjaPK' / '_internal'
 dirs = [root / 'PySide6', root / 'shiboken6', root, Path('C:/Windows/System32')]
 exports = {}
 def symbols(path):
+    """Zwraca i buforuje zbiór wyeksportowanych nazw symboli z pliku PE/DLL."""
     if path not in exports:
         pe = pefile.PE(str(path), fast_load=True, max_symbol_exports=100000)
         pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']])
@@ -21,6 +23,7 @@ for path in [root/'PySide6'/n for n in ['QtWidgets.pyd', 'pyside6.abi3.dll', 'Qt
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
     for dep in pe.DIRECTORY_ENTRY_IMPORT:
         name = dep.dll.decode()
+        # Pominięcie wirtualnych zestawów API Windows (API sets), rozwiązywanych przez loader systemu.
         if name.lower().startswith(('api-ms-', 'ext-ms-')):
             continue
         target = next((d/name for d in dirs if (d/name).exists()), None)

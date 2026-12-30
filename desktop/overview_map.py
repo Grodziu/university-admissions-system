@@ -1,4 +1,4 @@
-"""Vector basemap and distance-preserving projection for housing statistics."""
+"""Wektorowy podkład kartograficzny i odwzorowanie równoodległościowe dla statystyk akademików."""
 from functools import lru_cache
 import json
 from math import atan2, ceil, cos, floor, hypot, log10, radians, sin
@@ -31,6 +31,8 @@ REGIONAL_CITIES = (
 
 
 class OverviewView:
+    """Parametry widoku i projekcji mapy przeglądowej wycentrowanej na kampusie Politechniki Krakowskiej."""
+
     def __init__(self, area, campus, radius):
         self.area = area
         self.origin = area.center()
@@ -43,7 +45,7 @@ class OverviewView:
         self.bounds = (latitude - lat_span, longitude - lon_span, latitude + lat_span, longitude + lon_span)
 
     def project(self, latitude, longitude):
-        """Azimuthal equidistant projection centered on the PK campus."""
+        """Odwzorowanie azymutalne równoodległościowe ze środkiem w kampusie PK (zachowuje odległość od centrum)."""
         lat, lon_delta = radians(latitude), radians(longitude) - self.lon
         sin_lat, cos_lat = sin(lat), cos(lat)
         x = cos_lat * sin(lon_delta)
@@ -67,6 +69,7 @@ class OverviewView:
 
 @lru_cache(maxsize=3)
 def feature_layers(filename):
+    """Wczytuje warstwy wektorowe GeoJSON/JSON wraz z prostokątami ograniczającymi do szybkiego przycinania widoku."""
     rows = json.loads((MAPS / filename).read_text(encoding='utf-8'))
     layers = {}
     for kind, coordinates in rows:
@@ -126,8 +129,9 @@ def draw_basemap(painter, view):
     stroke(painter, arterial, '#FFF9EB', 2.8)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=12)
 def basemap_image(width, height, device_scale, campus, radius):
+    """Renderuje i buforuje podkład mapy przeglądowej (granice, rzeki, drogi, ulice Krakowa) jako QPixmap."""
     frame = QPixmap(ceil(width * device_scale), ceil(height * device_scale))
     frame.setDevicePixelRatio(device_scale)
     frame.fill(QColor(LAND))

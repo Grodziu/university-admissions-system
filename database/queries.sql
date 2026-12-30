@@ -1,4 +1,5 @@
--- Zapytania odczytowe dla PostgreSQL.
+-- Zestaw referencyjnych zapytań odczytowych i diagnostycznych (EXPLAIN ANALYZE) dla PostgreSQL.
+-- Obejmuje katalog ofert, kolejkę kwalifikacji, operacje zbiorowe, indeksy, kontrolę projekcji i audyt.
 -- Nazwy tabel odpowiadają faktycznym migracjom aplikacji.
 
 -- Q01: skonsolidowany katalog; INNER JOIN + LEFT JOIN z projekcją utrzymywaną przez trigger.

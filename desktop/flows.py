@@ -1,4 +1,4 @@
-"""Candidate and commission dialogs, with fixed action bars."""
+"""Okna dialogowe procesów kandydata i komisji ze stałym paskiem akcji oraz podglądem na żywo."""
 from datetime import date as calendar_date
 from pathlib import Path
 from PySide6.QtCore import QTimer, QUrl
@@ -9,16 +9,21 @@ from .widgets import *
 from .visuals import ScoreCard, FacultyHeader, status_chip, tint
 from .pages import dialog, date
 from .client import asynchronously
+from .theme import DARK_PANEL
 from .onboarding import onboarding
 from portable import DATA
 
 
 class WorkflowPages:
+    """Miksin obsługujący okna dialogowe zgłoszeń, rankingów na żywo, operacji zbiorczych, ślubowania i 2FA."""
+
     def photo_widget(self,document,width=126,height=162):
+        """Asynchronicznie pobiera i buforuje zdjęcie dokumentu/profilu z walidacją aktywnego tokenu sesji."""
         item=label('Ładowanie zdjęcia…',11,MUTED,wrap=True)
         item.setFixedSize(width,height)
         item.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        item.setStyleSheet('background:#E8EFF7; border-radius:10px;')
+        set_themed_style(item, 'background:#E8EFF7; border-radius:10px;',
+                         f'background:{DARK_PANEL}; border-radius:10px;')
         token = self.client.token
         url = document.get('url', f"/document/{document['id']}")
         def show(content):
@@ -37,6 +42,7 @@ class WorkflowPages:
         return item
 
     def application_dialog(self,a):
+        """Wyświetla kartę zgłoszenia z dokumentami, weryfikacją komisji, punktacją WR i akcjami kandydata."""
         offer=next(o for o in self.offers if o['id']==a['offer_id'])
         d=dialog(self,a['name'],f"{a['candidate']} • {a['mode']} • tura {a['round']}",900,accent=a['color'])
         d.form.addWidget(status_chip(a['status'],a['status_label']))
@@ -45,7 +51,8 @@ class WorkflowPages:
         if self.role == 'candidate':
             if a['sworn_at']:
                 welcome, message = card(16)
-                welcome.setStyleSheet('QFrame#card { background:#E7F4EC; border-color:#C6E0D3; }')
+                set_themed_style(welcome, 'QFrame#card { background:#E7F4EC; border-color:#C6E0D3; }',
+                                 'QFrame#card { background:#19362F; border-color:#3D6D60; }')
                 message.addWidget(label('Gratulacje! Zaczynasz nowy rozdział.', 23, '#145848', True, True))
                 message.addWidget(label('Ślubowanie zapisane.', 13, '#376759'))
                 d.form.addWidget(welcome)
@@ -277,23 +284,27 @@ class WorkflowPages:
         d.resize(900,820); d.exec()
 
     def ranking_dialog(self,offer):
+        """Wyświetla podgląd rankingu kierunku na żywo odświeżany asynchronicznie co 5 sekund."""
         d=dialog(self,'Ranking na żywo',f"{offer['name']} • {offer['degree_label']} • {offer['mode_label']}",980,accent=offer['color'])
         caption=label('Pobieranie…',14,MUTED,wrap=True); d.form.addWidget(caption)
         t=table(['Miejsce','Kandydat','Wynik','Prognoza','Obecny status'],[],1); t.setMinimumHeight(420); d.form.addWidget(t)
-        pending={'busy':False}
+        pending={'busy':False, 'shown':None}
         def fetch():
             if pending['busy']: return
             pending['busy']=True
             def done(data):
                 pending['busy']=False
-                if not isValid(d): return
+                if not isValid(d) or data == pending['shown']: return
+                pending['shown'] = data
                 caption.setText(f"Tura {data['round']} • dostępne miejsca: {data['available']} • w granicy przyjęcia: {data['qualified']} • oczekuje na weryfikację: {data['pending']}\nPodgląd aktualizowany co 5 sekund. Nadmiar z remisów: {data['overflow']}.")
                 rows=data['rows']; t.setRowCount(len(rows))
                 for i,r in enumerate(rows):
+                    color = theme_value('#EDF7F1', '#1D3A36') if r['selected'] else theme_value('#FFF6E8', '#3B3027')
                     for j,v in enumerate([r['rank'],r['candidate'],r['score'] if r['score'] is not None else date(r['submitted_at']),'W granicy przyjęcia' if r['selected'] else 'Rezerwa',r['status_label']]):
-                        item=QTableWidgetItem(str(v)); item.setBackground(QColor('#EDF7F1' if r['selected'] else '#FFF6E8')); t.setItem(i,j,item)
+                        item=QTableWidgetItem(str(v)); item.setBackground(QColor(color)); t.setItem(i,j,item)
             def fail(error):
                 pending['busy']=False
+                pending['shown']=None
                 if isValid(caption): caption.setText(error)
             self.tasks.append(asynchronously(lambda:self.client.request(f"/ranking/{offer['id']}"),done,fail))
         timer=QTimer(d); timer.timeout.connect(fetch); timer.start(5000); fetch(); d.resize(980,720); d.exec(); timer.stop()
@@ -318,6 +329,7 @@ class WorkflowPages:
         d.exec()
 
     def batch_dialog(self,operation,ids,parent_dialog=None):
+        """Dwuetapowe okno operacji zbiorczych (podgląd preview + zatwierdzenie commit) dla weryfikacji i publikacji."""
         if not ids:
             QMessageBox.information(self,'Brak wyboru','Zaznacz zgłoszenia w tabeli.')
             return
@@ -376,7 +388,8 @@ class WorkflowPages:
                 for j, value in enumerate([item['subject'], state, item['message']]):
                     cell = QTableWidgetItem(value)
                     if j == 1:
-                        cell.setForeground(QColor('#147D69' if item['ok'] else '#A56A16'))
+                        color = '#147D69' if item['ok'] else '#A56A16'
+                        cell.setForeground(QColor(theme_value(color, dark_text(color))))
                     results.setItem(i,j,cell)
             results.show()
         def schedule():
@@ -488,7 +501,23 @@ class WorkflowPages:
         d.form.addWidget(frame)
         d.exec()
 
+    def change_password_dialog(self):
+        d = dialog(self, 'Zmień hasło', 'Po zmianie hasła pozostałe sesje tego konta zostaną zakończone.')
+        current = field(d.form, 'Aktualne hasło', secret=True)
+        password = field(d.form, 'Nowe hasło (min. 10 znaków)', secret=True)
+        confirmation = field(d.form, 'Powtórz nowe hasło', secret=True)
+
+        def save():
+            self.mutate({
+                'action': 'change_password', 'current_password': current.text(),
+                'new_password': password.text(), 'confirmation': confirmation.text(),
+            }, d, lambda _: QMessageBox.information(self, 'Hasło zmienione', 'Pozostałe sesje zostały zakończone.'))
+
+        d.buttons.addWidget(button('Zapisz nowe hasło', save))
+        d.exec()
+
     def security(self):
+        """Obsługuje włączanie i wyłączanie uwierzytelniania dwuetapowego TOTP dla zalogowanego użytkownika."""
         if self.data['user']['totp_enabled']:
             d=dialog(self,'Wyłącz Authenticator','Potwierdź tożsamość hasłem i aktualnym kodem. Inne sesje tego konta zostaną zakończone.')
             password=field(d.form,'Hasło',secret=True); code=field(d.form,'Aktualny kod 6-cyfrowy'); code.setMaxLength(6)

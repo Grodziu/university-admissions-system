@@ -1,7 +1,7 @@
-"""Export actual models and verify the lossless 6NF reference decomposition.
+"""Eksport rzeczywistych modeli bazy danych i weryfikacja bezstratnej dekompozycji referencyjnej 6NF.
 
-The generated schema is a read-only reference snapshot. Production constraints and
-writes continue to be enforced by the operational schema and its migrations.
+Wygenerowany schemat 6NF jest migawką referencyjną tylko do odczytu. Produkcyjne ograniczenia
+i operacje zapisu pozostają egzekwowane przez schemat operacyjny oraz migracje Django.
 """
 from pathlib import Path
 import json
@@ -10,12 +10,14 @@ from psycopg import sql
 
 
 def name(table, column=None):
+    """Buduje identyfikator tabeli kotwicy lub faktu 6NF mieszczący się w limicie 63 znaków PostgreSQL."""
     import hashlib
     raw = table + ('__' + column if column else '__anchor')
     return raw if len(raw) <= 63 else raw[:52] + '_' + hashlib.sha256(raw.encode()).hexdigest()[:10]
 
 
 def inventory(conn):
+    """Odczytuje katalog tabel, kolumn i ograniczeń ze schematu public PostgreSQL."""
     tables = []
     for table, in conn.execute("""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -45,6 +47,7 @@ def inventory(conn):
 
 
 def describe_dependencies(tables):
+    """Wyznacza klucze kandydujące, zależności funkcyjne (FD) oraz metadane dekompozycji 6NF."""
     for t in tables:
         required = {c['name'] for c in t['columns'] if c['required']}
         key_constraints = [c for c in t['constraints'] if c['kind'] in ('p', 'u')]
@@ -65,7 +68,8 @@ def describe_dependencies(tables):
 
 
 def reference_ddl(tables):
-    # One existence anchor plus key -> value facts. Missing nullable facts reconstruct NULL.
+    """Generuje referencyjny DDL schematu nf6_reference z widokami rekonstruującymi relacje."""
+    # Jedna tabela kotwicy istnienia oraz tabele faktów (klucz -> wartość); brak faktu opcjonalnego odtwarza NULL.
     commands = ['CREATE SCHEMA nf6_reference;']
     for t in tables:
         table, key = t['table'], t['key']
@@ -81,7 +85,7 @@ def reference_ddl(tables):
             commands.append(f'CREATE TABLE {fact} (entity_id {key_type} PRIMARY KEY REFERENCES {anchor}(entity_id), value {c["type"]} NOT NULL);')
             expressions.append(f'f{i}.value AS "{c["name"]}"')
             joins.append(f'LEFT JOIN {fact} f{i} ON f{i}.entity_id=a.entity_id')
-        # Column order is deliberately the same as in the operational relation.
+        # Kolejność kolumn celowo odpowiada kolejności w relacji operacyjnej.
         ordered = []
         for c in t['columns']:
             ordered.append(next(e for e in expressions if e.endswith(f'AS "{c["name"]}"')))
@@ -92,6 +96,7 @@ def reference_ddl(tables):
 
 
 def export(conn, output, verify=True):
+    """Zapisuje artefakty modelu (JSON, SQL 6NF, Mermaid, DBML, PlantUML) i weryfikuje bezstratność rozkładu."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     tables = inventory(conn)
@@ -159,6 +164,7 @@ def export(conn, output, verify=True):
     classes += ['note as N', 'CandidateContact = widok zgodności.', 'ContactAnchor + trzy fakty = fizyczna dekompozycja 6NF.',
                 'OfferStats = projekcja utrzymywana przez wyzwalacz.', 'end note', '@enduml']
     (output / 'classes.puml').write_text('\n'.join(classes) + '\n', encoding='utf-8')
+    # Weryfikacja bezstratności dekompozycji 6NF w wycofywanej transakcji (symetryczne EXCEPT ALL = 0).
     checks = []
     if verify:
         with conn.transaction(force_rollback=True):

@@ -1,14 +1,14 @@
-"""Fictional editorial profiles for the offline candidate guide.
+"""Fikcyjne sylwetki dydaktyczne dla trybu offline w przewodniku kandydata.
 
-No entry is presented as a real PK employee or imported POL-on record.
+Żaden wpis nie reprezentuje rzeczywistego pracownika PK ani danych zaimportowanych z systemu POL-on.
 """
 from .catalog_data import FACULTIES
 
 RADON_URL = 'https://radon.nauka.gov.pl/'
 RADON_API_URL = 'https://radon.nauka.gov.pl/pomoc/knowledge-base/katalog-udostepnianych-danych-api/'
 
-# id, faculty, name, focus, course, programme, semester, bio, exercise, themes,
-# sample work type/title, message. All persons, teaching assignments and works are fictional.
+# Pola krotki: id, wydział, imię i nazwisko, hasło przewodnie, przedmiot, kierunek, semestr,
+# opis, przykładowe zajęcia, tematy, typ i tytuł dorobku, wiadomość. Wszystkie dane są fikcyjne.
 PROFILES = [
     ('lena','WIiM','dr inż. Lena Sadowska','Dane, które mają znaczenie','Bazy danych','Informatyka',3,
      'Bada, jak szybciej znajdować informacje w dużych zbiorach danych.',
@@ -103,14 +103,35 @@ PROFILES = [
 ]
 
 
-def catalog():
+def default_catalog():
+    """Buduje domyślny katalog ilustracyjnych sylwetek wykładowców bez dostępu do bazy."""
     people = []
     for index, row in enumerate(PROFILES):
-        ident,faculty,name,focus,course,program,semester,bio,exercise,themes,kind,work,quote = row
-        people.append(dict(id=ident,faculty=faculty,name=name,focus=focus,course=course,program=program,
-            degree='I',semester=semester,bio=bio,exercise=exercise,themes=themes,
-            works=[{'kind':kind,'title':work,'illustrative':True}],quote=quote,avatar=index,
-            illustrative=True,external_person_id=None))
-    return {'illustrative':True,'faculties':[{'code':c,'name':n,'color':a} for c,n,a in FACULTIES],
-            'people':people,'repository':{'name':'RAD-on / POL-on','url':RADON_URL,'api_documentation':RADON_API_URL,
-            'synchronized':False}}
+        ident, faculty, name, focus, course, program, semester, bio, exercise, themes, kind, work, quote = row
+        people.append(dict(
+            id=ident, faculty=faculty, name=name, focus=focus, course=course, program=program,
+            degree='I', semester=semester, bio=bio, exercise=exercise, themes=list(themes),
+            works=[{'kind': kind, 'title': work, 'illustrative': True}], quote=quote, avatar=index,
+            illustrative=True, external_person_id=None,
+        ))
+    return {
+        'illustrative': True,
+        'faculties': [{'code': c, 'name': n, 'color': a} for c, n, a in FACULTIES],
+        'people': people,
+        'repository': {
+            'name': 'RAD-on / POL-on', 'url': RADON_URL, 'api_documentation': RADON_API_URL,
+            'synchronized': False,
+        },
+    }
+
+
+def catalog():
+    """Zwraca katalog wykładowców z uwzględnieniem nadpisań CMS (lub domyślny w trybie bez Django)."""
+    try:
+        from django.conf import settings
+        if settings.configured:
+            from .editorial import get_lecturers
+            return get_lecturers()
+    except Exception:
+        pass
+    return default_catalog()

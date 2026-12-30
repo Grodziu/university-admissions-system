@@ -1,4 +1,4 @@
-"""Curated PK names. Admission rules, dates and capacities belong to this project."""
+"""Opracowane nazwy wydziałów i kierunków PK; zasady rekrutacji, terminy i limity są właściwe dla tego projektu."""
 INFORMATOR = 'Informator PK 2027/28, s. 5–7 (plik dostarczony przez zespół)'
 DEGREES_SOURCE = 'https://rekrutacja.pk.edu.pl/liczba-miejsc-na-pierwszym-roku-stacjonarnych-i-niestacjonarnych-studiow-i-i-ii-stopnia/'
 PG_SOURCE = 'https://pk.edu.pl/kandydat/studia-podyplomowe/studia-podyplomowe-oferta/'
@@ -12,7 +12,7 @@ FACULTIES = [
     ('WIiTCh', 'Wydział Inżynierii i Technologii Chemicznej', '#008B8B'),
     ('WM', 'Wydział Mechaniczny', '#AF0A7F'),
 ]
-# name, modes I, modes II, short original editorial description
+# Pola: nazwa kierunku, tryby I stopnia, tryby II stopnia, krótki autorski opis redakcyjny.
 PROGRAMS = {
     'WA': [('Architektura', 'SN', 'S', 'Projektuj przestrzenie, w których chce się żyć. Połącz wyobraźnię, technikę i odpowiedzialność za miasto.'),
            ('Architektura krajobrazu', 'S', 'S', 'Twórz zielone przestrzenie: od ogrodu po krajobraz miasta. Łącz projektowanie z wiedzą o przyrodzie.')],
@@ -34,7 +34,7 @@ PROGRAMS = {
 }
 POSTGRADUATE = {
     'WA': 'Building Information Modelling (BIM) – technologie cyfrowe w projektowaniu architektoniczno-budowlanym',
-    'WIiM': 'Analiza danych i uczenie maszynowe',  # Illustrative project offer; not presented as an official PK programme.
+    'WIiM': 'Analiza danych i uczenie maszynowe',  # Przykładowa oferta projektowa; nie stanowi oficjalnej oferty PK.
     'WIEiK': 'Bezpieczeństwo infrastruktury krytycznej i kluczowej w zakresie systemów przemysłowych Operational Technology (OT)',
     'WILiT': 'Inżynieria ruchu drogowego',
     'WIMiF': 'Międzynarodowy/Europejski Inżynier Spawalnik IWE',
@@ -45,6 +45,7 @@ POSTGRADUATE = {
 
 
 def technicians(names):
+    """Rozwija listę specjalności rozdzielonych znakiem `|` do pełnych nazw kwalifikacji technika."""
     return ['technik ' + n.strip() for n in names.split('|')]
 
 
@@ -61,7 +62,7 @@ PROFESSIONS = {
     'Informatyka stosowana': technicians('elektronik|informatyk|łączności|programista|teleinformatyk'),
     'Mechanika i budowa maszyn': technicians('automatyk|automatyk sterowania ruchem kolejowym|chłodnictwa i klimatyzacji|informatyk|mechanik|mechatronik|pojazdów samochodowych|teleinformatyk|urządzeń dźwigowych'),
 }
-# Project's simplified subject policy; distinct from the official PK calculation formula.
+# Uproszczona polityka przedmiotów projektu; odrębna od oficjalnego wzoru rekrutacyjnego PK.
 SUBJECTS = {
     'WA': ['matematyka', 'fizyka', 'historia sztuki', 'geografia', 'biologia'],
     'WIiM': ['matematyka', 'fizyka', 'informatyka'],

@@ -1,3 +1,4 @@
+"""Nakładka animowanego przejścia między podstronami w QStackedWidget."""
 from math import ceil
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation
@@ -5,17 +6,18 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from .widgets import PAGE_BACKGROUND
+from .theme import DARK_PAGE, theme_value
 
 
 class PageTransition(QWidget):
-    """Reveal the new frozen page on an opaque surface above the stack."""
+    """Odsłania nowo wyrenderowaną stronę na nieprzezroczystej warstwie ponad stosem widoków."""
 
     def __init__(self, stack):
         super().__init__(stack)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.outgoing = self.incoming = None
         self.progress = 0.
-        self.animation = QVariantAnimation(self, duration=360, easingCurve=QEasingCurve.Type.InOutCubic)
+        self.animation = QVariantAnimation(self, duration=160, easingCurve=QEasingCurve.Type.InOutCubic)
         self.animation.setStartValue(0.)
         self.animation.setEndValue(1.)
         self.animation.valueChanged.connect(self.set_progress)
@@ -28,7 +30,7 @@ class PageTransition(QWidget):
         scale = widget.devicePixelRatioF()
         frame = QPixmap(ceil(widget.width() * scale), ceil(widget.height() * scale))
         frame.setDevicePixelRatio(scale)
-        frame.fill(QColor(PAGE_BACKGROUND))
+        frame.fill(QColor(theme_value(PAGE_BACKGROUND, DARK_PAGE)))
         widget.render(frame)
         return frame
 
@@ -43,7 +45,7 @@ class PageTransition(QWidget):
         self.update()
 
     def reveal(self, page):
-        # The scroll area can still have queued layout work after the page is shown.
+        # Obszar przewijania może mieć jeszcze zakolejkowane przeliczenia układu po wyświetleniu strony.
         QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self.incoming = self.capture(page)
         self.animation.start()
@@ -66,7 +68,7 @@ class PageTransition(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         area = QRectF(self.rect())
-        painter.fillRect(area, QColor(PAGE_BACKGROUND))
+        painter.fillRect(area, QColor(theme_value(PAGE_BACKGROUND, DARK_PAGE)))
         if self.outgoing is not None:
             painter.drawPixmap(area, self.outgoing, QRectF(self.outgoing.rect()))
         if self.incoming is not None:

@@ -1,3 +1,4 @@
+"""Testy transakcyjnej kolejki powiadomień e-mail, ponowień wysyłki i okresu ważności legitymacji."""
 from datetime import date, datetime, timezone as utc
 from smtplib import SMTPServerDisconnected
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from .tests import Fixture
 @override_settings(PK_MAIL_ENABLED=True, EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
                    DEFAULT_FROM_EMAIL='rekrutacja@example.com')
 class NotificationDeliveryTests(Fixture, TestCase):
+    """Weryfikuje zapis powiadomień w aplikacji, wysyłkę SMTP z ponowieniem i anulowanie po usunięciu adresu."""
     def setUp(self):
         self.setup_data()
         self.contact = CandidateContact.objects.get(user=self.candidate)

@@ -1,4 +1,4 @@
-"""Candidate data, address location and reusable documents."""
+"""Dane osobowe kandydata, geokodowanie adresu przez GUGiK oraz dołączanie dokumentów profilowych."""
 from decimal import Decimal
 from math import asin, cos, radians, sin, sqrt
 import re
@@ -18,7 +18,7 @@ ADDRESS_FIELDS = ('city', 'street', 'building', 'apartment', 'postal_code')
 GUGIK_URL = 'https://services.gugik.gov.pl/uug/'
 MAIN_CAMPUS = (50.071458, 19.944000)
 
-# Public locations used as fictitious residences during the demonstration.
+# Publiczne adresy używane jako fikcyjne miejsca zamieszkania w trybie demonstracyjnym.
 DEMO_RESIDENCES = (
     ('Tarnów', 'Rynek', '1', '33-100', '50.01250', '20.98820'),
     ('Rzeszów', 'Rynek', '1', '35-064', '50.03710', '22.00490'),
@@ -57,7 +57,14 @@ def secure_link(value):
     url = str(value).strip()
     try:
         parsed = urlparse(url)
-        if url and (len(url) > 500 or parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password):
+        if url and (
+            len(url) > 500
+            or any(ord(c) < 33 or ord(c) == 127 for c in url)
+            or parsed.scheme != 'https'
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
             raise ValueError()
     except ValueError:
         raise ValidationError('Wpisz poprawny link HTTPS do portfolio.') from None
@@ -79,7 +86,8 @@ def notification_address(value):
 
 
 def save_person(user, data, *, new=False):
-    # Existing applicants can leave their masked PESEL unchanged when editing a profile.
+    """Zapisuje PESEL, dane kontaktowe i adres zamieszkania kandydata (resetuje współrzędne przy zmianie adresu)."""
+    # Istniejący kandydaci mogą przy edycji profilu pozostawić zamaskowany PESEL bez zmian.
     if new or data.get('pesel'):
         pesel = normalize_pesel(data.get('pesel',''))
         if CandidateIdentity.objects.exclude(user=user).filter(pesel=pesel).exists():
@@ -130,6 +138,7 @@ def _single_location(points):
 
 
 def geocode(address):
+    """Ustala jednoznaczne współrzędne WGS-84 adresu przez usługę UUG GUGiK (lub zgłasza propozycję kodu pocztowego)."""
     query = (f'{address.city}, {address.street} {address.building}' if address.street
              else f'{address.city} {address.building}')
     city, street = _name(address.city), _street_name(address.street)
@@ -168,6 +177,7 @@ def geocode(address):
 
 
 def distance_km(latitude, longitude, origin=MAIN_CAMPUS):
+    """Oblicza odległość w kilometrach (wzór haversine) między punktem a kampusem głównym PK."""
     lat1, lon1 = map(radians, origin)
     lat2, lon2 = map(radians, (float(latitude), float(longitude)))
     value = sin((lat2-lat1)/2)**2 + cos(lat1)*cos(lat2)*sin((lon2-lon1)/2)**2
@@ -179,13 +189,15 @@ def latest_documents(user):
 
 
 def attach_documents(app):
+    """Kopiuje najnowsze wymagane dokumenty z profilu kandydata do zgłoszenia z zachowaniem numeracji rewizji."""
     sources = {item.kind: item for item in latest_documents(app.candidate)}
     kinds = {'education': 'education' if app.offer.degree == 'I' else 'diploma'}
     if app.offer.portfolio_required or app.offer.portfolio_bonus:
         kinds['portfolio'] = 'portfolio'
-        contact = CandidateContact.objects.filter(user=app.candidate).first()
-        if contact and contact.portfolio_url:
-            app.portfolio_url = contact.portfolio_url
+        if not app.portfolio_url:
+            contact = CandidateContact.objects.filter(user=app.candidate).first()
+            if contact and contact.portfolio_url:
+                app.portfolio_url = contact.portfolio_url
     if app.offer.degree == 'I':
         kinds['qualification'] = 'qualification'
         if app.bonus_claimed:

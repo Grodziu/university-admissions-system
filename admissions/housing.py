@@ -1,4 +1,4 @@
-"""Distance priority for rooms and admission-score priority for preferences."""
+"""Obsługa wniosków o akademik: odległość decyduje o przyznaniu miejsca, a indeks wyniku o wyborze DS."""
 from collections import Counter
 from decimal import Decimal
 
@@ -7,7 +7,7 @@ from django.db.models import Min
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from .campus import HOUSING_FEES, HOUSING_URL
+from . import editorial
 from .domain import RuleError
 from .models import Application, Campaign, Dormitory, HousingApplication, Notification, RankingEntry, Residence, User
 from .mailing import record_notifications
@@ -18,6 +18,7 @@ ACTIVE_STATUSES = ('submitted', 'correction', 'verified', 'qualified', 'waitlist
 
 
 def housing_block(user, campaign, residence):
+    """Zwraca komunikat blokujący złożenie wniosku o akademik albo pusty napis, gdy wniosek jest dopuszczalny."""
     if campaign.closed or campaign.now() >= campaign.end:
         return 'Zakończono składanie wniosków w tej edycji.'
     if campaign.now() < campaign.start:
@@ -32,6 +33,7 @@ def housing_block(user, campaign, residence):
 
 @transaction.atomic
 def change_request(user, campaign_id, preferred=None, withdraw=False):
+    """Składa, aktualizuje lub wycofuje wniosek kandydata o miejsce w domu studenckim pod blokadą kampanii."""
     if user.role != 'candidate':
         raise PermissionDenied('Wniosek o miejsce składa kandydat.')
     campaign = Campaign.objects.select_for_update().get(pk=campaign_id)
@@ -89,6 +91,7 @@ def housing_workspace(user, campaign, residence=None):
 
 
 def admission_index(app, score):
+    """Normalizuje wynik rekrutacyjny do wspólnej skali 0–1000 (średnia II stopnia × 200)."""
     if score is None:
         try:
             score = calculate(app).score
@@ -98,7 +101,7 @@ def admission_index(app, score):
 
 
 def allocate_dorms(campaign, actor):
-    """Called during campaign finalization with the campaign row locked."""
+    """Przydziela miejsca w akademikach podczas zamykania edycji (wymaga założonej blokady wiersza kampanii)."""
     pending = list(campaign.housing_requests.filter(status='pending'))
     if not pending:
         return
@@ -122,8 +125,10 @@ def allocate_dorms(campaign, actor):
         else:
             row.status = 'ineligible'
     remaining = {d.code:d.seats for d in Dormitory.objects.all()}
+    # Etap 1: o samym przyznaniu miejsca decyduje największa odległość od kampusu.
     eligible.sort(key=lambda row: (-row.distance_km, -row.score_index, row.submitted_at, row.pk))
     winners = eligible[:sum(remaining.values())]
+    # Etap 2: wśród zakwaterowanych wyższy indeks wyniku daje pierwszeństwo wyboru preferowanego DS.
     for row in sorted(winners,key=lambda row:(-row.score_index, -row.distance_km, row.submitted_at, row.pk)):
         code = row.preferred_id if remaining[row.preferred_id] else next(key for key, seats in remaining.items() if seats)
         remaining[code] -= 1
@@ -132,14 +137,18 @@ def allocate_dorms(campaign, actor):
     HousingApplication.objects.bulk_update(pending,['enrollment','score_index','status','allocated'],batch_size=250)
     names = dict(Dormitory.objects.values_list('code','name'))
     messages = []
+    links = editorial.get_links()
     for row in pending:
         if row.status == 'awarded':
             text = (f'Gratulacje! Przyznano miejsce w {row.allocated_id} „{names[row.allocated_id]}”. '
-                    f'Termin zakwaterowania i dane do wpłaty sprawdzisz u administracji osiedla. {HOUSING_URL} Cennik: {HOUSING_FEES}')
+                    f'Termin zakwaterowania i dane do wpłaty sprawdzisz u administracji osiedla. {links["housing_url"]} Cennik: {links["housing_fees"]}')
         elif row.status == 'reserve':
             text = 'Twój wniosek jest na liście rezerwowej. Sprawdź dalsze ogłoszenia administracji osiedla.'
         else:
             text = 'Przydział wymaga potwierdzonego miejsca na uruchomionych studiach I lub II stopnia.'
-        messages.append(Notification(user_id=row.candidate_id,title='Wynik wniosku o akademik',message=text))
+        messages.append(Notification(
+            user_id=row.candidate_id, title='Wynik wniosku o akademik', message=text,
+            destination=Notification.Destination.HOUSING, target_campaign=campaign,
+        ))
     record_notifications(messages)
     audit(actor,'housing.published',campaign.id,awarded=len(winners),requests=len(pending))

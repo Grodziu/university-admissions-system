@@ -1,4 +1,4 @@
-"""Regression of file evidence and public academic profiles."""
+"""Testy regresyjne załączania dokumentów dowodowych oraz publicznego katalogu sylwetek wykładowców."""
 import io
 from collections import Counter
 from django.test import TestCase, SimpleTestCase
@@ -16,6 +16,7 @@ def pdf(name, width=72):
 
 
 class DocumentEvidenceTests(Fixture,TestCase):
+    """Sprawdza podpinanie dokumentów profilowych do zgłoszeń i niezmienność dowodów po ich podmianie."""
     def setUp(self):
         self.setup_data()
 
@@ -77,6 +78,7 @@ class DocumentEvidenceTests(Fixture,TestCase):
 
 
 class AcademicStaffTests(SimpleTestCase):
+    """Weryfikuje spójność mapowania wydziałów i kierunków w publicznym punkcie `/api/lecturers`."""
     def test_public_profiles_have_valid_faculty_programme_mapping_and_are_explicit_demo(self):
         from .catalog_data import PROGRAMS,FACULTIES
         response=self.client.get('/api/lecturers')

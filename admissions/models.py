@@ -1,3 +1,4 @@
+"""Relacyjny model danych rekrutacji w PostgreSQL (w tym dekompozycja kontaktów 6NF i niezmienne publikacje)."""
 import uuid
 from django.contrib.auth.models import AbstractUser
 from django.db import models
@@ -6,27 +7,38 @@ from django.utils import timezone
 
 
 class User(AbstractUser):
+    """Konto użytkownika (kandydat, członek komisji lub administrator) z obsługą TOTP i kodu odzyskiwania."""
     class Role(models.TextChoices):
         CANDIDATE = 'candidate', 'Kandydat'
         COMMISSION = 'commission', 'Komisja rekrutacyjna'
         ADMIN = 'admin', 'Administrator'
+
+    class Theme(models.TextChoices):
+        LIGHT = 'light', 'Jasny'
+        DARK = 'dark', 'Ciemny'
+
     email = models.EmailField(unique=True)
     role = models.CharField(max_length=12, choices=Role.choices, default=Role.CANDIDATE)
+    theme = models.CharField(max_length=5, choices=Theme.choices, default=Theme.LIGHT)
     recovery_hash = models.CharField(max_length=128, blank=True)
     totp_secret = models.CharField(max_length=64, blank=True)
     totp_pending = models.CharField(max_length=64, blank=True)
     totp_last_step = models.BigIntegerField(default=0)
     is_demo = models.BooleanField(default=False)
 
+    class Meta(AbstractUser.Meta):
+        constraints = [models.CheckConstraint(condition=Q(theme__in=('light', 'dark')), name='user_theme_option')]
+
 
 class Session(models.Model):
+    """Aktywna sesja tokenowa Bearer przechowywana wyłącznie jako skrót SHA-256."""
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     key_hash = models.CharField(max_length=64, unique=True)
     expires_at = models.DateTimeField()
 
 
 class CandidateContact(models.Model):
-    """Writable compatibility view over the three independent contact facts."""
+    """Zapisywalny widok kompatybilności nad trzema niezależnymi tabelami faktów kontaktowych (6NF)."""
     user = models.OneToOneField(User, primary_key=True, on_delete=models.CASCADE)
     phone = models.CharField(max_length=30, blank=True)
     portfolio_url = models.URLField(max_length=500, blank=True)
@@ -37,6 +49,7 @@ class CandidateContact(models.Model):
 
 
 class ContactAnchor(models.Model):
+    """Kotwica tożsamości kontaktu w modelu 6NF łącząca opcjonalne fakty: telefon, portfolio i e-mail powiadomień."""
     user = models.OneToOneField(User, primary_key=True, on_delete=models.CASCADE)
 
 
@@ -65,6 +78,7 @@ class CandidateNotificationAddress(models.Model):
 
 
 class CandidateIdentity(models.Model):
+    """Unikalny numer PESEL kandydata (oddzielony od głównego profilu i chroniony ograniczeniem CHECK)."""
     user = models.OneToOneField(User, primary_key=True, on_delete=models.CASCADE)
     pesel = models.CharField(max_length=11, unique=True)
 
@@ -73,6 +87,7 @@ class CandidateIdentity(models.Model):
 
 
 class Residence(models.Model):
+    """Adres zamieszkania kandydata oraz opcjonalna para współrzędnych WGS-84 do oceny wniosków o akademik."""
     user = models.OneToOneField(User, primary_key=True, on_delete=models.CASCADE)
     city = models.CharField(max_length=100)
     street = models.CharField(max_length=150, blank=True)
@@ -95,6 +110,7 @@ def profile_photo_path(instance, filename):
 
 
 class ProfilePhoto(models.Model):
+    """Wersjonowane zdjęcie profilowe kandydata współdzielone między zgłoszeniami i zamrażane przy ślubowaniu."""
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='profile_photos')
     version = models.PositiveIntegerField()
     file = models.FileField(upload_to=profile_photo_path)
@@ -110,6 +126,7 @@ class ProfilePhoto(models.Model):
 
 
 class ProfileDocument(models.Model):
+    """Wersjonowany dokument w profilu kandydata (świadectwo, dyplom, portfolio, osiągnięcie) wielokrotnego użytku."""
     class Kind(models.TextChoices):
         EDUCATION = 'education', 'Świadectwo maturalne'
         DIPLOMA = 'diploma', 'Dyplom studiów'
@@ -172,6 +189,7 @@ class Program(models.Model):
 
 
 class Campaign(models.Model):
+    """Edycja rekrutacji z opcjonalnym zegarem demonstracyjnym (`demo_clock`) sterującym czasem symulacji."""
     name = models.CharField(max_length=100)
     start = models.DateTimeField()
     end = models.DateTimeField()
@@ -183,6 +201,7 @@ class Campaign(models.Model):
 
 
 class Round(models.Model):
+    """Tura naboru dla wybranego stopnia studiów z wymuszoną kolejnością dat: start < koniec zapisów < koniec tury."""
     campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name='rounds')
     degree = models.CharField(max_length=2, choices=[('I', 'I stopień'), ('II', 'II stopień'), ('PG', 'Podyplomowe')])
     number = models.PositiveSmallIntegerField()
@@ -196,6 +215,7 @@ class Round(models.Model):
 
 
 class Offer(models.Model):
+    """Konkretny wariant naboru (kierunek, stopień, tryb) wraz z limitami, opłatami i wersją reguł punktacji."""
     campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name='offers')
     program = models.ForeignKey(Program, on_delete=models.PROTECT)
     degree = models.CharField(max_length=2, choices=Round._meta.get_field('degree').choices)
@@ -233,6 +253,7 @@ class AllowedProfession(models.Model):
 
 
 class Application(models.Model):
+    """Zgłoszenie kandydata na ofertę z migawką danych wejściowych, licznikiem rewizji i statusem w cyklu tury."""
     class Status(models.TextChoices):
         DRAFT = 'draft', 'Szkic'
         SUBMITTED = 'submitted', 'Do weryfikacji'
@@ -293,6 +314,7 @@ class Document(models.Model):
 
 
 class Publication(models.Model):
+    """Niezmienna, wersjonowana publikacja listy rankingowej dla oferty i tury (korekty tworzą nową wersję)."""
     offer = models.ForeignKey(Offer, on_delete=models.PROTECT, related_name='publications')
     round = models.ForeignKey(Round, on_delete=models.PROTECT)
     version = models.PositiveIntegerField(default=1)
@@ -309,6 +331,7 @@ class Publication(models.Model):
 
 
 class RankingEntry(models.Model):
+    """Pojedynczy niezmienny wpis na opublikowanej liście rankingowej z pełnym uzasadnieniem obliczeń."""
     publication = models.ForeignKey(Publication, on_delete=models.PROTECT, related_name='entries')
     application = models.ForeignKey(Application, on_delete=models.PROTECT, related_name='ranking_entries')
     rank = models.PositiveIntegerField()
@@ -321,14 +344,33 @@ class RankingEntry(models.Model):
 
 
 class Notification(models.Model):
+    class Destination(models.TextChoices):
+        APPLICATION = 'application', 'Zgłoszenie'
+        HOUSING = 'housing', 'Akademiki'
+        SUPPORT = 'support', 'Kontakt z komisją'
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
     title = models.CharField(max_length=150)
     message = models.TextField()
     created_at = models.DateTimeField(default=timezone.now)
     read = models.BooleanField(default=False)
+    destination = models.CharField(max_length=16, choices=Destination.choices, blank=True)
+    target_application = models.ForeignKey(Application, on_delete=models.SET_NULL, null=True, blank=True)
+    target_campaign = models.ForeignKey(Campaign, on_delete=models.SET_NULL, null=True, blank=True)
+
+
+class SupportMessage(models.Model):
+    candidate = models.ForeignKey(User, on_delete=models.PROTECT, related_name='support_thread')
+    sender = models.ForeignKey(User, on_delete=models.PROTECT, related_name='support_messages')
+    body = models.CharField(max_length=2000)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=['candidate', 'id'], name='support_thread_order')]
 
 
 class EmailDelivery(models.Model):
+    """Kolejka transakcyjnej wysyłki powiadomień e-mail z liczbą prób i terminem kolejnego ponowienia."""
     class State(models.TextChoices):
         PENDING = 'pending', 'Oczekuje'
         SENT = 'sent', 'Wysłano'
@@ -360,6 +402,7 @@ class Dormitory(models.Model):
 
 
 class HousingApplication(models.Model):
+    """Wniosek o miejsce w domu studenckim z zapisaną odległością od kampusu, indeksem wyniku i wynikiem przydziału."""
     class Status(models.TextChoices):
         PENDING = 'pending', 'Wniosek złożony'
         AWARDED = 'awarded', 'Miejsce przyznane'
@@ -388,6 +431,7 @@ class HousingApplication(models.Model):
 
 
 class AuditEvent(models.Model):
+    """Niezmienny dziennik zdarzeń (append-only) rejestrujący operacje domenowe i administracyjne."""
     actor = models.ForeignKey(User, on_delete=models.PROTECT, null=True)
     action = models.CharField(max_length=80)
     entity = models.CharField(max_length=120)
@@ -398,7 +442,7 @@ class AuditEvent(models.Model):
 
 
 class OfferStats(models.Model):
-    """Read model maintained exclusively by the PostgreSQL application trigger."""
+    """Model odczytowy utrzymywany wyłącznie przez wyzwalacz PostgreSQL na tabeli zgłoszeń."""
     offer = models.OneToOneField(Offer, on_delete=models.CASCADE, primary_key=True, related_name='stats')
     applications = models.BigIntegerField(default=0)
     verified = models.BigIntegerField(default=0)

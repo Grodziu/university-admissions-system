@@ -1,13 +1,14 @@
-"""Offline maps of the student estate, Kraków and its region."""
+"""Offline'owe mapy osiedla studenckiego w Czyżynach, Krakowa oraz regionu."""
 from functools import lru_cache
 import json
 from math import cos, radians
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF, QDesktopServices
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .overview_map import MAPS, OverviewView, basemap_image, draw_place_names
+from .theme import theme_value
 from .widgets import MUTED, NAVY, label
 
 ESTATE_CENTER = (50.08565, 19.99696)
@@ -20,10 +21,12 @@ LOCAL_STREETS = {'Stanisława Skarżyńskiego': 'ul. Skarżyńskiego',
 
 @lru_cache(maxsize=1)
 def estate_features():
+    """Wczytuje i buforuje wektorową geometrię osiedla w Czyżynach z pliku JSON (OSM)."""
     return json.loads((MAPS / 'czyzyny-osm.json').read_text(encoding='utf-8'))
 
 
 class CampusMap(QWidget):
+    """Interaktywna mapa wektorowa Qt: szczegółowy plan akademików w Czyżynach lub przeglądowy zasięg przydziału."""
     selected = Signal(str)
 
     def __init__(self, data, *, overview=False):
@@ -35,20 +38,33 @@ class CampusMap(QWidget):
         self.radius = float(cutoff) if cutoff is not None else None
         self.active = ''
         self.markers = {}
+        self._estate_cache = None
+        self._credit = None
         self.setMinimumHeight(348 if overview else 322)
         self.setAccessibleName('Mapa Krakowa i promień przydziału' if overview else 'Mapa domów studenckich w Czyżynach')
         if not overview:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def attribution(self):
-        item = label('', 10, MUTED, wrap=True)
-        item.setTextFormat(Qt.TextFormat.RichText)
-        sources = '<a style="color:#53667E;" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · ODbL'
+        self._credit = label('', 10, MUTED, wrap=True)
+        self._credit.setTextFormat(Qt.TextFormat.RichText)
+        self._credit.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self._credit.setOpenExternalLinks(True)
+        self._update_attribution()
+        return self._credit
+
+    def _update_attribution(self):
+        link_color = theme_value(NAVY, '#A8D4FF')
+        sources = (f'<a style="color:{link_color}" href="https://www.openstreetmap.org/copyright">'
+                   '© OpenStreetMap contributors</a> · ODbL')
         if self.overview:
-            sources += ' · <a style="color:#53667E;" href="https://www.naturalearthdata.com/">Natural Earth</a>'
-        item.setText(sources)
-        item.linkActivated.connect(lambda url: QDesktopServices.openUrl(QUrl(url)))
-        return item
+            sources += f' · <a style="color:{link_color}" href="https://www.naturalearthdata.com/">Natural Earth</a>'
+        self._credit.setText(sources)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and self._credit is not None:
+            self._update_attribution()
 
     def highlight(self, code):
         self.active = code
@@ -79,55 +95,69 @@ class CampusMap(QWidget):
         self.draw_scale(painter, area, scale, .05)
 
     def draw_estate(self, painter, area, project):
-        painter.fillRect(area, QColor('#F1EFE7'))
-        features = estate_features()
-        selected = next((project(dorm['latitude'], dorm['longitude']) for dorm in self.dorms if dorm['code'] == self.active), None)
-        street_names = {}
-        for layer in LOCAL_LAYERS:
-            for kind, name, coords in features:
-                if kind != layer:
-                    continue
-                line = QPolygonF([project(lat, lon) for lat, lon in coords])
-                if not line.boundingRect().adjusted(-5, -5, 5, 5).intersects(area):
-                    continue
-                if kind in ('green', 'parking', 'building'):
-                    chosen = kind == 'building' and selected is not None and line.containsPoint(selected, Qt.FillRule.OddEvenFill)
-                    colors = {'green': ('#D5E5CA', '#BCDBAD'), 'parking': ('#E6E6E3', '#D3D5CF'), 'building': ('#D6C8BE', '#AB9C91')}
-                    fill, edge = ('#8BCEB8', TEAL) if chosen else colors[kind]
-                    painter.setBrush(QColor(fill))
-                    painter.setPen(QPen(QColor(edge), 1.8 if chosen else 0.65))
-                    painter.drawPolygon(line)
-                    continue
-                if kind == 'path':
-                    painter.setPen(QPen(QColor('#B9C3B6'), 1.4, Qt.PenStyle.DashLine))
-                    painter.drawPolyline(line)
-                    continue
-                stroke = 8 if kind == 'major' else 5
-                painter.setPen(QPen(QColor('#D5CABA'), stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-                painter.drawPolyline(line)
-                painter.setPen(QPen(QColor('#FFFEF9'), stroke - 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-                painter.drawPolyline(line)
-                if name in LOCAL_STREETS:
-                    for i in range(len(line) - 1):
-                        segment = line[i + 1] - line[i]
-                        middle = line[i] + segment / 2
-                        if area.adjusted(52, 18, -52, -27).contains(middle):
-                            length = segment.manhattanLength()
-                            if length > street_names.get(name, (0, None))[0]:
-                                street_names[name] = length, middle
-        painter.setFont(QFont('Segoe UI', 8))
-        painter.setPen(QColor('#575D56'))
-        for name, (_, point) in street_names.items():
-            name_box = QRectF(point.x() - 64, point.y() - 10, 128, 16)
-            painter.fillRect(name_box, QColor(255, 254, 249, 172))
-            painter.drawText(name_box, Qt.AlignmentFlag.AlignCenter, LOCAL_STREETS[name])
-        self.markers = {}
-        for dorm in self.dorms:
-            code = dorm['code']
-            point = project(dorm['latitude'], dorm['longitude'])
-            self.markers[code] = self.marker(painter, area, point, f"{code} · {dorm['name']}", code == self.active)
+        """Renderuje plan osiedla do buforowanej bitmapy (kluczowanej rozmiarem, skalą DPR i wybranym akademikiem)."""
+        scale_dpr = self.devicePixelRatioF()
+        cache_key = (self.width(), self.height(), scale_dpr, self.active)
+        if self._estate_cache is None or self._estate_cache[0] != cache_key:
+            frame = QPixmap(max(1, int(self.width() * scale_dpr)), max(1, int(self.height() * scale_dpr)))
+            frame.setDevicePixelRatio(scale_dpr)
+            frame.fill(QColor('#F1EFE7'))
+            bp = QPainter(frame)
+            bp.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            features = estate_features()
+            selected = next((project(dorm['latitude'], dorm['longitude']) for dorm in self.dorms if dorm['code'] == self.active), None)
+            street_names = {}
+            for layer in LOCAL_LAYERS:
+                for kind, name, coords in features:
+                    if kind != layer:
+                        continue
+                    line = QPolygonF([project(lat, lon) for lat, lon in coords])
+                    if not line.boundingRect().adjusted(-5, -5, 5, 5).intersects(area):
+                        continue
+                    if kind in ('green', 'parking', 'building'):
+                        chosen = kind == 'building' and selected is not None and line.containsPoint(selected, Qt.FillRule.OddEvenFill)
+                        colors = {'green': ('#D5E5CA', '#BCDBAD'), 'parking': ('#E6E6E3', '#D3D5CF'), 'building': ('#D6C8BE', '#AB9C91')}
+                        fill, edge = ('#8BCEB8', TEAL) if chosen else colors[kind]
+                        bp.setBrush(QColor(fill))
+                        bp.setPen(QPen(QColor(edge), 1.8 if chosen else 0.65))
+                        bp.drawPolygon(line)
+                        continue
+                    if kind == 'path':
+                        bp.setPen(QPen(QColor('#B9C3B6'), 1.4, Qt.PenStyle.DashLine))
+                        bp.drawPolyline(line)
+                        continue
+                    stroke = 8 if kind == 'major' else 5
+                    bp.setPen(QPen(QColor('#D5CABA'), stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                    bp.drawPolyline(line)
+                    bp.setPen(QPen(QColor('#FFFEF9'), stroke - 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                    bp.drawPolyline(line)
+                    if name in LOCAL_STREETS:
+                        for i in range(len(line) - 1):
+                            segment = line[i + 1] - line[i]
+                            middle = line[i] + segment / 2
+                            if area.adjusted(52, 18, -52, -27).contains(middle):
+                                length = segment.manhattanLength()
+                                if length > street_names.get(name, (0, None))[0]:
+                                    street_names[name] = length, middle
+            bp.setFont(QFont('Segoe UI', 8))
+            bp.setPen(QColor('#575D56'))
+            for name, (_, point) in street_names.items():
+                name_box = QRectF(point.x() - 64, point.y() - 10, 128, 16)
+                bp.fillRect(name_box, QColor(255, 254, 249, 172))
+                bp.drawText(name_box, Qt.AlignmentFlag.AlignCenter, LOCAL_STREETS[name])
+            markers = {}
+            for dorm in self.dorms:
+                code = dorm['code']
+                point = project(dorm['latitude'], dorm['longitude'])
+                markers[code] = self.marker(bp, area, point, f"{code} · {dorm['name']}", code == self.active)
+            bp.end()
+            self._estate_cache = (cache_key, frame, markers)
+        _, frame, markers = self._estate_cache
+        self.markers = markers
+        painter.drawPixmap(0, 0, frame)
 
     def draw_overview(self, painter, area, view):
+        """Rysuje mapę przeglądową Krakowa i regionu wraz z okręgiem promienia przydziału miejsc."""
         base = basemap_image(self.width(), self.height(), self.devicePixelRatioF(), tuple(self.campus), self.radius)
         painter.drawPixmap(0, 0, base)
         if self.radius:

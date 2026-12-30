@@ -1,4 +1,4 @@
-"""SQL-only optimization on a scaled copy of this project's actual relations."""
+"""Optymalizacja wyłącznie przez przepisanie zapytania SQL na przeskalowanej kopii relacji projektu."""
 from datetime import datetime,timezone
 from pathlib import Path
 import hashlib
@@ -10,6 +10,7 @@ import psycopg
 from psycopg import sql
 from portable import DATA
 
+# Wariant bazowy (podzapytania skorelowane) oraz wariant zoptymalizowany (pojedyncza agregacja + LEFT JOIN).
 BEFORE="""SELECT o.id, o.program_id,
  (SELECT count(*) FROM bench_application a WHERE a.offer_id=o.id AND a.status='verified') AS verified,
  (SELECT count(*) FROM bench_application a WHERE a.offer_id=o.id AND a.status='confirmed') AS confirmed
@@ -24,10 +25,11 @@ LEFT JOIN (
 
 
 def run(rows=100000,repeats=7):
+    """Porównuje czas wykonania, koszt planu i zgodność wyników obu wariantów SQL na tabelach TEMP."""
     out=DATA/'benchmarks'/('sql-rewrite-'+datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S'))
     out.mkdir(parents=True,exist_ok=True)
     with psycopg.connect(host='127.0.0.1',port=os.environ['PK_DB_PORT'],user=os.environ['PK_DB_USER'],password=os.environ['PK_DB_PASSWORD'],dbname=os.environ['PK_DB_NAME'],autocommit=True) as conn:
-        # Actual project column definitions; data amplification is isolated from the application.
+        # Rzeczywiste definicje kolumn projektu; powielenie danych jest odizolowane od bazy aplikacji.
         conn.execute('CREATE TEMP TABLE bench_application (LIKE admissions_application)')
         conn.execute('CREATE TEMP TABLE bench_offer AS SELECT * FROM admissions_offer WHERE campaign_id=(SELECT id FROM admissions_campaign ORDER BY start,id LIMIT 1)')
         columns=[r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid='admissions_application'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum")]
@@ -44,7 +46,7 @@ def run(rows=100000,repeats=7):
             'scope':'Temporary copies of admissions_application and admissions_offer; no indexes changed; only SELECT rewritten; warm cache, one connection.'}
         for phase,query in [('before',BEFORE),('after',AFTER)]:
             data=conn.execute(query).fetchall()
-            conn.execute(query).fetchall() # warmup excluded
+            conn.execute(query).fetchall() # rozgrzewka wyłączona z pomiarów
             plans=[conn.execute('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+query).fetchone()[0][0] for _ in range(repeats)]
             evidence[phase]={'query':query,'result_sha256':hashlib.sha256(repr(data).encode()).hexdigest(),'result_rows':len(data),
                 'execution_ms':[p['Execution Time'] for p in plans],'median_ms':statistics.median(p['Execution Time'] for p in plans),

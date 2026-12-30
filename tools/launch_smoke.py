@@ -1,4 +1,4 @@
-"""Open the Qt launcher with PostgreSQL on the former preferred API port."""
+"""Test dymny launchera Qt z istniejącym klastrem i rozbieżnymi ustawieniami portu PostgreSQL."""
 import argparse
 import json
 import os
@@ -21,12 +21,22 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 from admissions.version import RELEASE, VERSION
 from desktop import app, launcher
-from portable import config
+from portable import config, free_port, start_database, stop_database
 import start
 
 settings = config()
+settings['db_port'] = free_port(db_port - 1)
+# Wymuś przypadek, w którym parser mógł potraktować hasło jako opcję.
+settings['demo_password'] = '-' + settings['demo_password']
+config_file = runtime / 'local.json'
+config_file.write_text(json.dumps(settings), encoding='utf-8')
+settings = start_database()
+stop_database()
+old_port = settings['db_port']
+assert old_port != db_port
+# Symulacja przywróconej konfiguracji aplikacji z portem innym niż w postgresql.conf.
 settings['db_port'] = db_port
-(runtime / 'local.json').write_text(json.dumps(settings), encoding='utf-8')
+config_file.write_text(json.dumps(settings), encoding='utf-8')
 results = {}
 errors = []
 choose = launcher.choose_mode
@@ -34,6 +44,7 @@ own_command = start.own_command
 
 
 def choose_option():
+    """Automatycznie klika przycisk wyboru trybu uruchomienia (lokalny lub serwer zespołowy) w oknie launchera."""
     def click_mode():
         modal = QApplication.activeModalWidget()
         title = 'Uruchom serwer dla zespołu' if args.host else 'Na tym komputerze'
@@ -44,12 +55,14 @@ def choose_option():
 
 
 def loopback_command(*options):
+    """Wymusza nasłuchiwanie serwera HTTPS na adresie loopback podczas testu trybu zespołowego."""
     if options[0] == '--https-server':
         options += ('--bind', '127.0.0.1')
     return own_command(*options)
 
 
 class CheckedWindow(app.MainWindow):
+    """Rozszerzenie okna głównego weryfikujące port API, gotowość /health oraz logowanie kandydata."""
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         QTimer.singleShot(0, self.check)
@@ -65,7 +78,8 @@ class CheckedWindow(app.MainWindow):
                 'email': 'kandydat@demo.local', 'password': settings['demo_password'],
             })['token']
             assert self.client.request('/workspace')['user']['role'] == 'candidate'
-            results.update(result='PASS', mode=mode, postgresql_port=db_port, api_port=port,
+            assert config()['db_port'] == db_port
+            results.update(result='PASS', mode=mode, postgresql_port=db_port, previous_postgresql_port=old_port, api_port=port,
                            login_window=True, candidate_logged_in=True)
         except Exception as error:
             errors.append(error)

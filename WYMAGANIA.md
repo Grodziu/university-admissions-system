@@ -83,3 +83,54 @@ F03 obejmuje „Poznaj wykładowców”, dostępne dla gościa i wszystkich ról
 W 0.8.1 każdy wydział ma 2 lub 3 sylwetki (18 łącznie). Przy 1280×800 selektory wydziałów mieszczą się w jednym rzędzie, a po zmianie osoby przewinięcie do góry odsłania cały profil. F07 obejmuje komunikat „Podpięto z profilu” i równe wymiary akcji przy plikach. Karta akademików pokazuje liczbę budynków i miejsc z danych edycji.
 
 F07 doprecyzowuje widoczność plików w szkicu: dokumenty z profilu można podejrzeć przed złożeniem, a przelew dodać bezpośrednio przy jego wierszu. Brak samego przelewu nie jest opisywany jako brak świadectwa. Test Qt przechodzi dodanie, zastąpienie, podgląd danych i złożenie zgłoszenia oraz potwierdza zachowanie wersji.
+
+## Rozszerzenie w wersji 1.1 (zgodne z F01–F20 i N01–N10)
+
+Dodano w pełni offline-ready **Portal Webowy** (`web/`, Django Templates + HTMX + Alpine.js, bez Node.js) serwowany bezpośrednio przez ten sam serwer WSGI obok `/api/*`, korzystający z istniejących usług `admissions/` oraz istniejącej tabeli `admissions_session` (zero nowych tabel w PostgreSQL; schemat i model 6NF z N02/N10 pozostają nienaruszone).
+
+- Gość, Kandydat i Komisja mogą realizować cały proces rekrutacji w przeglądarce (telefon/komputer) bez instalowania aplikacji desktopowej; sesja webowa używa ciasteczka `HttpOnly; SameSite=Lax` i ochrony CSRF, a konto administratora jest zablokowane na portalu webowym i obsługiwane wyłącznie w aplikacji desktopowej.
+- Z interfejsu desktopowego usunięto starsze przyciski ręcznego eksportu/importu plików `.json` (`Polaczenie-RekrutacjaPK.json`), zachowując w pełni ekran startowy (N05), HTTPS z prywatnym CA w LAN (N03), wykrywanie UDP, parowanie kodem oraz wszystkie widoki i testy odbiorcze Qt (N06, F03, F07).
+- Dodano obsługę publicznego adresu HTTPS (weryfikowanego standardowym TLS `verify=True`, m.in. przez opcjonalny tunel `cloudflared` uruchamiany z zakładki Administracja lub stały adres `Tailscale Funnel`), kody QR w panelu hosta oraz administracyjne narzędzia interwencyjne (wyszukiwanie kont, zakładanie oddzielnych kont pracowników uczelni i przełączanie ról wyłącznie w obrębie ról pracowniczych Komisja ↔ Administrator bez możliwości przekształcania kandydata w pracownika, generowanie nowego jednorazowego kodu odzyskiwania, awaryjne wyłączenie TOTP i wylogowanie sesji z pełnym zapisem w `AuditEvent`).
+- Wzmocniono zabezpieczenia HTTP i portalu webowego (nagłówki `Content-Security-Policy`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store` dla widoków prywatnych i plików, walidacja przekierowań `next`, serwerowe logowanie demonstracyjne bez ujawniania hasła w kodzie HTML, wylogowanie wyłącznie przez `POST` z CSRF).
+- Dodano w aplikacji desktopowej wizualną edycję kontekstową bezpośrednio na stronach (kierunki i czesne studiów płatnych, sylwetki i zdjęcia portretowe wykładowców, akademiki `DS1–DS4`, kalendarz harmonogramu tur w fazie planowania z zachowaniem F04 oraz tryb edycji dla „Odkryj PK”, „Życie na PK” i „Poznaj Kraków”) oraz uproszczone centrum **Administracja → Treści i katalog** (slajdy karuzeli pulpitu, linki uczelniane i plany wydziałów). Treści i zoptymalizowane grafiki (JPG/PNG po re-enkodowaniu Pillow, bez EXIF i bez SVG) przechowywane są w `runtime/editorial.json` oraz `runtime/editorial_media/` bez zmian w schemacie PostgreSQL (N02/N10), udostępniane przez `/api/editorial` i `/api/editorial/media/`, logowane w `AuditEvent` i objęte kopią zapasową ZIP + SHA-256.
+
+## Mierzalne wskaźniki jakości i progi decyzyjne (PASS / FAIL)
+
+Poniższa tabela uszczegóławia wymagania niefunkcjonalne `N01–N10` do postaci jednoznacznych, mierzalnych progów pozwalających automatycznie rozstrzygnąć, czy system spełnia kryteria jakości:
+
+| Obszar (ID) | Metryka / Kryterium | Stan pożądany (Szybkie / Bezpieczne) | Próg akceptacji (PASS) | Stan nieakceptowalny (Wolne / Niebezpieczne — FAIL) | Sposób weryfikacji |
+|---|---|---|---|---|---|
+| **Wydajność odczytu (`N07`)** | Czas odpowiedzi `GET /api/catalog` (58 ofert, 30 prób, 5 rozgrzewek) | P95 ≤ 500 ms | **P95 ≤ 2000 ms** | P95 > 2000 ms | `tools/e2e_smoke.py` + `GET /gateway/metrics` |
+| **Wydajność zapisu (`N07`)** | Czas pojedynczego żądania `POST /api/action` (złożenie / weryfikacja) | P95 ≤ 300 ms | **P95 ≤ 1000 ms** | P95 > 1000 ms | `GET /gateway/metrics` (`X-Response-Time-Ms`) |
+| **Wydajność portalu Web (`N07`)** | Czas generowania strony HTML przez `pk-api-gateway → pk-web-client` (TTFB) | P95 ≤ 400 ms | **P95 ≤ 1500 ms** | P95 > 1500 ms | `tools/test_microservices.py` + `/gateway/metrics` |
+| **Wydajność Apache Kafka (`N07`)** | Opóźnienie End-to-End (`processed_at − occurred_at`) dla konsumenta zdarzeń | P95 ≤ 500 ms | **P95 ≤ 3000 ms** | P95 > 3000 ms | `GET /events/metrics` (`p95_latency_ms`) |
+| **Bezpieczeństwo transportu (`N03`)** | Szyfrowanie połączeń sieciowych i nagłówki HSTS/OWASP | TLS 1.3 + 100% nagłówków | **TLS ≥ 1.2**, 100% `CSP`, `X-Frame-Options: DENY`, `nosniff`, `no-store` | Ruch niezaszyfrowany w sieci publicznej lub brak nagłówków ochronnych | `web/tests.py` + `tools/e2e_smoke.py --https` |
+| **Bezpieczeństwo haseł i sesji (`N03`)** | Polityka haseł, żywotność sesji i 2FA | PBKDF2-SHA256, TOTP RFC 6238 | Hasło **≥ 10 znaków**, TTL sesji **≤ 4 h**, ciasteczko `HttpOnly; SameSite=Lax`, wylogowanie wyłącznie `POST + CSRF` | Hasło < 10 znaków, sesja bez wygasania, wylogowanie przez `GET` lub token w HTML | `admissions/tests.py` + `web/tests.py` |
+| **Ochrona przed brute-force (`N03`)** | Rate-limiting logowania i brzegowy w API Gateway | Blokada natychmiast po przekroczeniu progu | **≤ 40 prób logowania / min** (IP + konto) oraz limit brzegowy Gateway → **HTTP 429** | Brak limitu lub brak zwrotu `HTTP 429` po przekroczeniu progu | `web/tests.py` + `tools/test_microservices.py` |
+| **Izolacja danych i uploadów (`N03`)** | Kontrola dostępu (IDOR) i walidacja przesyłanych plików | 0 nieautoryzowanych dostępów | **100% odrzuceń IDOR (`401/403`)**, **100% odrzuceń `.svg`/`.exe` (`400`)**, 100% usunięcia EXIF przez Pillow | Jakikolwiek odczyt cudzych danych/plików albo przyjęcie `.svg`/`.exe` | `admissions/tests.py` + `web/tests.py` |
+| **Higiena kodu i zależności (`N03`)** | Skan SAST (`bandit`) oraz podatności CVE (`pip-audit`) w CI | 0 podatności wszystkich poziomów | **0 podatności `HIGH` / `CRITICAL`** | ≥ 1 podatność `HIGH` lub `CRITICAL` | `.github/workflows/ci.yml` (`security-audit`) |
+| **Niezawodność i kopie (`N08`, `N09`)** | Czas odtworzenia kopii (RTO), integralność i idempotencja Kafki | RTO ≤ 5 min, 0 duplikatów | **RTO ≤ 30 min**, **100% zgodności SHA-256**, **0 duplikatów** w `processed_events` przy powtórzeniu `event_id` | RTO > 30 min, niezgodna suma kontrolna lub zduplikowane zdarzenie | `tools/e2e_smoke.py` + `tools/test_microservices.py` |
+| **Użyteczność i dostępność (`N06`)** | Czytelność układu i kontrast UI | WCAG AAA, 375–1920 px | Kontrast **WCAG AA ≥ 4,5:1**, brak nakładania przy **≥ 1280×800** (Desktop) i **≥ 375 px** (Web) | Rozjechane widoki lub ucięte pola formularza | `tools/ui_smoke.py` + zrzuty weryfikacyjne |
+
+## Rozszerzenie w wersji 2.0 (Architektura mikroserwisowa, Apache Kafka i CI/CD)
+
+Przy zachowaniu pełnej zgodności z wymaganiami `F01–F20`, `N01–N10`, brakiem zmian w schemacie bazy operacyjnej PostgreSQL (`N02`/`N10`) oraz działającym pakietem Windows (`N05`), wdrożono pełną warstwę rozproszoną i automatyzację SDLC:
+- **4 niezależne mikroserwisy** z osobnymi `Dockerfile`, `requirements.txt` i plikami `VERSION`: `pk-api-gateway` (`microservices/api-gateway/`), `pk-web-client` (`microservices/client-service/` — zero dostępu do bazy), `pk-admissions-core` (`microservices/admissions-service/`) oraz `pk-notification-audit` (`microservices/notification-audit-service/` — własna baza danych *Database per Service*).
+- **Komunikacja przez Apache Kafka 3.9 (KRaft):** bezpieczny transakcyjnie producent zdarzeń domenowych w `admissions/kafka_events.py` (`transaction.on_commit`), konsument z idempotencją po `event_id`, DLQ (`pk.admissions.dlq`) i pomiarem opóźnień P95, spinane przez `docker-compose.yml`.
+- **Konteneryzacja per klient i CI/CD:** szablon dedykowanego stosu kontenerów `docker-compose.tenant.yml` + `tools/provision_tenant.py` oraz automatyczny potok GitHub Actions `.github/workflows/ci.yml` (`core-tests`, `microservices-tests`, `security-audit`, `docker-build`).
+- Pełna dokumentacja uzupełniająca: [ARCHITEKTURA-MIKROSERWISY.md](architecture/ARCHITEKTURA-MIKROSERWISY.md), [CYKL-ZYCIA-I-TESTOWANIE.md](architecture/CYKL-ZYCIA-I-TESTOWANIE.md), [KONTEKST-BIZNESOWY-I-RYZYKA.md](architecture/KONTEKST-BIZNESOWY-I-RYZYKA.md).
+
+## Rozszerzenie portalu i obsługi kandydatów
+
+| Obszar | Kryterium weryfikacji |
+|---|---|
+| F01, F02, N03 · Konto | Zmiana hasła wymaga aktualnego hasła. Po zapisie działa bieżąca sesja i wygasają pozostałe. Blokada w panelu administratora kończy sesje, odrzuca nowe logowania i zapisuje powód w audycie. |
+| F03, F06, N06 · Katalog i formularze | Akcja utworzenia szkicu jest u góry dostępnej oferty. Przy szerokości 375 px główne widoki kandydata i komisji pozostają czytelne bez poziomego przesuwania całej strony. Po sugestii Geoportalu formularz zachowuje wpisany adres, a przycisk zmienia kod pocztowy. |
+| N06 · Wygląd | Kandydat i komisja w portalu oraz administrator w aplikacji desktopowej mogą wybrać jasny lub ciemny motyw. Po ponownym zalogowaniu widoczny jest motyw zapisany na tym koncie. Oba motywy zachowują oznaczenia kolorystyczne wydziałów. |
+| F16 · Pokrewne kierunki | W trakcie naboru panel złożonego zgłoszenia na I stopień może wskazać do trzech innych kierunków z tej edycji. Dla każdej propozycji widać wspólną dopuszczoną kwalifikację zawodową. Stan zapisów podaje karta oferty. |
+| F17 · Powiadomienia | Odczyt zmienia stan wyłącznie wybranej wiadomości kandydata i aktualizuje licznik. Nowe powiadomienia rekrutacyjne, mieszkaniowe i odpowiedzi komisji prowadzą do odpowiedniego miejsca w portalu. |
+| F18, N02 · Moderacja | Administrator może usunąć zgłoszenie spoza publikacji w trwającym naborze. Zgłoszenie z opublikowanej listy można wycofać, zachowując pozycję i wersję listy. Zakończone rozstrzygnięcia pozostają w archiwum. |
+| F19 · Eksport | Komisja i administrator pobierają potwierdzone miejsca dla wybranej oferty z widoku list. Eksport obejmuje dane przewidziane w F19. |
+| FAQ, N03, N08 · Kontakt | Gość czyta FAQ. Kandydat widzi własną rozmowę, a komisja odpowiada w rozpoczętym wątku. Portal sprawdza nowe wiadomości co trzy sekundy. Ranking sprawdza stan co pięć sekund i zachowuje tabelę, gdy wynik odczytu jest identyczny. |
+
+Migracja `0012` dodaje cele powiadomień i tabelę wiadomości. Używa istniejących kont oraz sesji. Modele operacyjne i referencyjny rozkład 6NF znajdują się w `database/models/`. Testy brzegowe portalu obejmuje `web/tests.py`.

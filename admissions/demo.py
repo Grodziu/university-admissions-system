@@ -1,4 +1,4 @@
-"""Fictitious, repeatable admission cases. Never auto-decide non-demo accounts."""
+"""Fikcyjne, powtarzalne przypadki demonstracyjne. Nigdy nie rozstrzyga automatycznie kont spoza trybu demo."""
 from datetime import timedelta
 import hashlib
 import io
@@ -75,6 +75,7 @@ FAMILY_NAMES = ('Nowak', 'Kowalczyk', 'Wójcik', 'Król', 'Mazur', 'Kaczmarek', 
 
 @transaction.atomic
 def populate_campaign(campaign, actor):
+    """Zapełnia pustą edycję zestawem kont i zgłoszeń demo obejmujących pełen cykl rekrutacyjny."""
     if campaign.demo_scenario:
         return
     if campaign.offers.filter(applications__isnull=False).exists():
@@ -125,7 +126,7 @@ def populate_campaign(campaign, actor):
     with_photo = set(ProfilePhoto.objects.filter(user_id__in=people).values_list('user_id', flat=True))
     CandidateIdentity.objects.bulk_create(
         [CandidateIdentity(user_id=pk, pesel=demo_pesel(pk)) for pk in people], ignore_conflicts=True, batch_size=500)
-    # The application role writes through the view; only new people need a contact.
+    # Rola aplikacyjna zapisuje kontakty przez widok kompatybilności; wpisy tworzymy tylko dla nowych osób.
     contacts = set(CandidateContact.objects.filter(user_id__in=people).values_list('user_id', flat=True))
     CandidateContact.objects.bulk_create(
         [CandidateContact(user_id=pk, phone='000000000') for pk in people - contacts], batch_size=500)
@@ -222,6 +223,7 @@ def retry_demo_candidates(actor, campaign):
 
 
 def settle_current_stage(actor, campaign):
+    """Domyka bieżący etap dla kont demo: ponawia próby, weryfikuje wnioski, publikuje listy i potwierdza miejsca."""
     now = campaign.now()
     retry_demo_candidates(actor, campaign)
     prepare_demo_applications(actor, campaign)
@@ -234,8 +236,8 @@ def settle_current_stage(actor, campaign):
                                           candidate__is_demo=True, round__end__gt=now)
                 .exclude(input_snapshot__demo_case='expire'))
     confirmed = list(awaiting.values_list('public_id', 'candidate_id'))
-    # The scenario holds the campaign lock. Same qualification, deadline and offer
-    # checks as candidate_decision(), with one update for the simulated candidates.
+    # Scenariusz utrzymuje blokadę na kampanii; stosuje te same warunki kwalifikacji, terminu i oferty
+    # co `candidate_decision()`, ale zbiorczą aktualizacją dla symulowanych kandydatów.
     awaiting.update(status='confirmed', revision=F('revision') + 1)
     AuditEvent.objects.bulk_create([
         AuditEvent(actor_id=actor_id, action=event, entity=str(ident))
@@ -273,6 +275,7 @@ def scenario_result(campaign):
 
 @transaction.atomic
 def run_scenario(actor, campaign_id, scenario):
+    """Uruchamia wybrany scenariusz demonstracyjny (planowanie, zasilenie danymi, gotowość, krok lub finał)."""
     services.require_staff(actor, admin=True)
     if scenario not in ['planning', 'populate', 'ready', 'step', 'final']:
         raise ValidationError('Wybierz dostępny scenariusz demonstracyjny.')
@@ -294,15 +297,36 @@ def run_scenario(actor, campaign_id, scenario):
             campaign.refresh_from_db()
         populate_campaign(campaign, actor)
         return {'message':'Wczytano różne przypadki kandydatów: do weryfikacji, uzupełnienia, odrzucenia, przyjęcia i rezerwy.'}
-    if Application.objects.filter(offer__campaign=campaign, candidate__is_demo=False).exclude(status__in=['draft','withdrawn','rejected']).exists():
-        raise ValidationError('Nabór zawiera aktywne zgłoszenia spoza kont demonstracyjnych. Obsłuż go ręcznie albo wybierz pustą edycję demo.')
     if scenario == 'ready':
         prepare_demo_applications(actor, campaign)
         return {'message': 'Dokumenty demonstracyjne oceniono. W „Kierunki i listy” zobaczysz, kiedy każdą listę można opublikować.'}
-    moments = sorted({moment for r in campaign.rounds.all() for moment in (r.start,r.application_end,r.end)})
+    moments = sorted({moment for r in campaign.rounds.all() for moment in (r.start, r.application_end, r.end)})
     future = [moment for moment in moments if moment > campaign.now()]
+    targets = future[:1] if scenario == 'step' else future
+    # Konta spoza trybu demo nigdy nie są rozstrzygane automatycznie — przed zamknięciem zapisów
+    # i publikacją listy wymagamy jedynie ręcznej weryfikacji ich złożonych zgłoszeń.
+    limit_time = targets[-1] if targets else campaign.now()
+    pending_real = list(
+        Application.objects.filter(
+            offer__campaign=campaign,
+            candidate__is_demo=False,
+            status__in=['submitted', 'correction'],
+            round__application_end__lte=limit_time,
+        )
+        .select_related('candidate', 'offer__program', 'round')
+        .order_by('id')[:5]
+    )
+    if pending_real:
+        names = ', '.join(
+            f'{a.candidate.first_name} {a.candidate.last_name} ({a.offer.program.name}, tura {a.round.number})'
+            for a in pending_real[:3]
+        )
+        suffix = '…' if len(pending_real) > 3 else ''
+        raise ValidationError(
+            f'Najpierw rozpatrz zgłoszenia kandydatów spoza kont demo w zamykanej turze: {names}{suffix}.'
+        )
     settle_current_stage(actor, campaign)
-    for moment in future[:1] if scenario == 'step' else future:
+    for moment in targets:
         services.move_clock(actor, campaign.id, moment)
         campaign.refresh_from_db()
         if campaign.closed:
@@ -312,4 +336,11 @@ def run_scenario(actor, campaign_id, scenario):
     if campaign.closed:
         return scenario_result(campaign)
     stamp = timezone.localtime(campaign.now()).strftime('%d.%m.%Y, %H:%M')
-    return {'message': f'Scenariusz przeszedł do {stamp}. W „Kierunki i listy” widać opublikowane wyniki i potwierdzone miejsca.'}
+    awaiting_real = Application.objects.filter(
+        offer__campaign=campaign, candidate__is_demo=False, status='qualified', round__end__gt=campaign.now(),
+    ).count()
+    extra = (
+        f' Kandydaci spoza kont demo oczekujący na samodzielne potwierdzenie miejsca: {awaiting_real}.'
+        if awaiting_real else ''
+    )
+    return {'message': f'Scenariusz przeszedł do {stamp}. W „Kierunki i listy” widać opublikowane wyniki i potwierdzone miejsca.{extra}'}

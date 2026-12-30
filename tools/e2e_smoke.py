@@ -1,4 +1,4 @@
-"""Exercise HTTP, SMTP, ranking and backup/restore with isolated demonstration data."""
+"""Testy E2E dla HTTP/HTTPS, SMTP, rankingu, akademików, ślubowania oraz kopii zapasowej na izolowanych danych demonstracyjnych."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from email import policy
@@ -55,6 +55,7 @@ notification_address = 'e2e-notify@example.com'
 
 
 class MailProbe(StreamRequestHandler):
+    """Minimalny lokalny odbiornik SMTP przechwytujący wiadomości e-mail wysyłane podczas testu E2E."""
     def handle(self):
         self.wfile.write(b'220 localhost test receiver\r\n')
         for line in self.rfile:
@@ -74,10 +75,12 @@ class MailProbe(StreamRequestHandler):
 
 
 def start_server():
+    """Uruchamia testowany serwer aplikacji (ze źródeł lub z pliku EXE) jako proces potomny."""
     return subprocess.Popen(command + server_args, env=env, stdout=log, stderr=log, creationflags=HIDDEN)
 
 
 def wait_for_server(client):
+    """Czeka na zgłoszenie gotowości punktu końcowego /health i zgodność numeru wersji."""
     deadline = time.monotonic() + 50
     while True:
         try:
@@ -94,6 +97,7 @@ def wait_for_server(client):
 
 
 def capture_ui(stage='open', *, tokens=None):
+    """Opcjonalnie uruchamia narzędzie ui_smoke.py dla wskazanego etapu scenariusza."""
     if args.capture_ui:
         subprocess.run([sys.executable, str(ROOT / 'tools/ui_smoke.py')],
                        env=dict(env, PK_TEST_API=base_url, PK_TEST_CA=str(trust) if args.https else '',
@@ -103,6 +107,7 @@ def capture_ui(stage='open', *, tokens=None):
 
 
 def check_teaming():
+    """Weryfikuje odkrywanie serwera zespołowego w LAN, parowanie kodem i ochronę przed obcą uczelnią."""
     from networking import (connect_team_server, discover_team_servers, parse_team_address,
                             reconnect_team_server, team_pairing_code)
     host = '127.0.0.1'
@@ -165,7 +170,7 @@ try:
     start = time.perf_counter()
     catalogs = client.request('/catalog')
     assert len(catalogs) == 58
-    # N07: reproducible end-to-end local API criterion, one sequential client.
+    # N07: powtarzalne kryterium wydajności lokalnego API (jeden klient sekwencyjny, 95. percentyl <= 2000 ms).
     for _ in range(5):
         client.request('/catalog')
     catalog_ms = []
@@ -192,6 +197,7 @@ try:
     pending_housing = anna_housing.request('/workspace')['housing']
     assert pending_housing['request']['preferred'] == 'DS2' and pending_housing['request']['status'] == 'pending'
     assert pending_housing['capacity'] == 1800 and not pending_housing['published']
+    # Pełny przebieg cyklu kandydata: rejestracja, profil, dokumenty, weryfikacja komisji i publikacja tur.
     client.token = ''
     candidate = client.request('/register', {'email': 'e2e@test.local', 'password': 'Candidate-e2e-456!',
         'first_name': 'Test', 'last_name': 'Odbiorczy', 'pesel': demo_pesel(190000), 'phone': '000000000',
@@ -316,6 +322,7 @@ try:
     client.request('/action',{'action':'oath','id':app['id'],'accepted':True})
     client.token=admin_token
     assert client.request('/history/' + str(app['id']))[0]['score'] == '800.00'
+    # Eksport kopii zapasowej ZIP, zatrzymanie serwera, odtworzenie bazy i kontrola integralności po restarcie.
     archive = TEST_DATA / 'verified-backup.zip'
     archive.write_bytes(client.request('/backup', {}, binary=True))
     with zipfile.ZipFile(archive) as z:
@@ -347,7 +354,7 @@ try:
     assert restored_app['card_valid_until'] == '2028-03-31'
     assert client.request('/history/' + str(app['id']))[0]['score'] == '800.00'
 
-    # Resume a manual progression after all unconfirmed places in I/1 expired.
+    # Wznowienie ręcznego przebiegu nowej edycji po wygaśnięciu niepotwierdzonych miejsc w turze I/1.
     fresh = client.request('/action', {'action':'restart','campaign_id':campaign_id})['campaign_id']
     client.request('/action', {'action': 'demo_scenario', 'campaign_id': fresh, 'scenario': 'planning'})
     planning = client.request('/workspace')

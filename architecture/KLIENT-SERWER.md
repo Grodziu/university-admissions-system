@@ -4,15 +4,15 @@ Problem biznesowy: komisja, kandydaci i administrator pracują równocześnie na
 
 ```mermaid
 flowchart LR
-  A[Desktop kandydata] -->|HTTPS + sesja| API
-  B[Desktop komisji] -->|HTTPS + sesja| API
-  C[Desktop administratora] -->|HTTPS + sesja| API
-  subgraph Serwer[Laptop serwera]
-    API[Cheroot: 12 wątków + Django REST API] --> S[Usługi i reguły rekrutacji]
-    S --> DB[(PostgreSQL: tylko loopback)]
-    S --> F[Prywatne dokumenty]
+  A[Przeglądarka: Gość / Kandydat] -->|HTTPS + pk_session + CSRF| API
+  B[Przeglądarka: Komisja] -->|HTTPS + pk_session + CSRF| API
+  C[Desktop: Administrator] -->|HTTPS + Bearer + 2FA| API
+  subgraph Serwer[Laptop serwera / Klaster Docker]
+    API[Cheroot / Gunicorn + Django REST API + Portal Web] --> S[Usługi i reguły rekrutacji]
+    S --> DB[(PostgreSQL: prywatna sieć / loopback)]
+    S --> F[Prywatne dokumenty i media CMS]
     DB --> M[Kolejka i proces wysyłki]
-    DB --> BK[Kopia bazy + plików + manifest]
+    DB --> BK[Kopia bazy + plików + manifest SHA-256]
     F --> BK
   end
   M -->|SMTP| P[Poczta kandydata]
@@ -39,7 +39,7 @@ Publikacja oraz utworzenie zgłoszenia są idempotentne. Ponowienie żądania po
 
 ## HTTPS i TOTP
 
-Serwer generuje własny urząd CA oraz certyfikat z nazwą hosta i jego lokalnymi adresami. Klient filtruje odpowiedzi wykrywania według identyfikatora uczelni, pobiera publiczny łańcuch certyfikatów i porównuje skrót CA z kodem z panelu. Przed otwarciem logowania weryfikuje certyfikat HTTPS i identyfikator uczelni odczytany z zaufanego serwera. Polecenie połączenia ze źródeł korzysta z Pythona 3.13, który odczytuje publiczny łańcuch z gniazda TLS. Certyfikat zaufania jest zapisany w `runtime/client` tej aplikacji, a klucze prywatne pozostają w `runtime/tls` na hoście. Po wymianie CA trzeba ponownie użyć kodu. Import pliku połączenia pozostaje dostępny dla starszego trybu pracy.
+Serwer generuje własny urząd CA oraz certyfikat z nazwą hosta i jego lokalnymi adresami. Klient filtruje odpowiedzi wykrywania według identyfikatora uczelni, pobiera publiczny łańcuch certyfikatów i porównuje skrót CA z kodem z panelu. Przed otwarciem logowania weryfikuje certyfikat HTTPS i identyfikator uczelni odczytany z zaufanego serwera. Polecenie połączenia ze źródeł korzysta z Pythona 3.13, który odczytuje publiczny łańcuch z gniazda TLS. Certyfikat zaufania jest zapisany w `runtime/client` tej aplikacji, a klucze prywatne pozostają w `runtime/tls` na hoście. Po wymianie CA trzeba ponownie użyć kodu.
 
 TOTP używa sekretu i bieżącego czasu, a nie wiadomości SMS lub e-mail. Telefon może generować kod offline; serwer także nie potrzebuje Internetu do jego sprawdzenia. Zegar demonstracyjnego naboru jest niezależny od rzeczywistego czasu używanego przez Authenticator. Oba urządzenia powinny mieć poprawnie ustawiony rzeczywisty czas. Wyłączenie TOTP wymaga hasła i aktualnego kodu, unieważnia pozostałe sesje. Podstawa mechanizmu: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238).
 
@@ -61,3 +61,11 @@ Demonstracja używa zapisanych współrzędnych adresów. W nowym profilu przyci
 Nie udostępniamy portu PostgreSQL w Internecie. Na obecnym etapie nie ma powodu wymagać Docker Desktop od użytkownika aplikacji. Prywatny VPN jest opcją wdrożenia, nie został zainstalowany ani skonfigurowany przez projekt. Po jego uruchomieniu serwer trzeba uruchomić ponownie, by certyfikat obejmował widoczny adres VPN. Publiczne przekierowanie portu routera nie jest domyślną konfiguracją.
 
 Polecenie `python tools/e2e_smoke.py --https` uruchamia 12 oddzielnych klientów HTTPS na jednym komputerze. Sprawdza zaufanie certyfikatu, wspólny czas, odrzucenie spóźnionego zapisu i jedną publikację przy współbieżnym wywołaniu. Osobny odbiór obejmuje drugi komputer i sieć używaną podczas prezentacji.
+
+## Portal webowy i tunel HTTPS bez ręcznych plików `.json` (v1.1)
+
+Ten sam serwer Cheroot HTTPS (w trybie zespołowym) oraz Waitress (w trybie lokalnym) serwuje pod `/` responsywny **Portal Webowy** (`web/`) dla Gości, Kandydatów i Komisji (sesje w ciasteczku `HttpOnly; SameSite=Lax` z ochroną CSRF na istniejącej tabeli `admissions_session`; konta `admin` są na portalu webowym zablokowane). Z kolei okno logowania **aplikacji desktopowej** (`desktop/`) jest przeznaczone wyłącznie dla **Administratorów** (wysyła flagę `desktop_admin_only=True` i odrzuca logowanie kandydatów oraz komisji, kierując ich do portalu webowego).
+
+- Z interfejsu desktopowego usunięto starsze przyciski ręcznego eksportu i importu plików `.json`. W sieci lokalnej offline desktop nadal korzysta z automatycznego wykrywania UDP oraz parowania 16-znakowym kodem z walidacją certyfikatu CA (N03, N05).
+- Do wygodnego udostępniania bez hostingu administrator może w **Administracja → Portal webowy i połączenie zespołu** włączyć **Cloudflare Quick Tunnel** (`cloudflared tunnel --url https://127.0.0.1:<port> --no-tls-verify`) lub podać stały adres **Tailscale Funnel** (`https://*.ts.net`).
+- Publiczny link HTTPS ma zaufany certyfikat SSL: przeglądarki kandydatów i komisji otwierają portal bez ostrzeżeń (również przez kod QR), a drugi komputer administratora w aplikacji desktopowej łączy się po wpisaniu samego linku `https://…` (bez kodu parowania i bez plików `.json`). PostgreSQL nadal nasłuchuje wyłącznie na `127.0.0.1`.

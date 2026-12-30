@@ -1,3 +1,4 @@
+"""Komponenty pulpitu kandydata: karuzela zdjęć kampusu i panel zasobów uczelnianych."""
 import os
 
 from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation
@@ -9,7 +10,7 @@ from portable import ROOT
 from .discover import website
 from .krakow import krakow_credits
 from .photos import draw_cover
-from .pk_content import CAMPUS_MAP
+from admissions.content import CAMPUS_MAP
 from .widgets import MUTED, NAVY, box, button, card, label
 
 
@@ -27,6 +28,8 @@ BRAND_COLORS = {'facebook': '#1861CA', 'instagram': '#99448B', 'spotify': '#137C
 
 
 class PhotoStage(QWidget):
+    """Scena zdjęć z płynnym przenikaniem (cross-fade) i stałymi proporcjami 3:1."""
+
     def __init__(self):
         super().__init__()
         policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -83,6 +86,8 @@ class PhotoStage(QWidget):
 
 
 class CampusSlideshow(QFrame):
+    """Karta pokazu slajdów kampusu z obsługą ręcznego przewijania, wstrzymywania i trybu redukcji ruchu."""
+
     def __init__(self, open_krakow):
         super().__init__()
         self.setObjectName('card')
@@ -164,6 +169,7 @@ def brand_button(brand, name, url, *, icon_only=False):
 
 
 def campus_resources():
+    """Buduje panel z linkami do mediów PK, podcastu, mapy kampusów i biblioteki."""
     panel = QWidget()
     body = box(panel, spacing=14)
     media, links = card(15)

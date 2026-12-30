@@ -6,7 +6,7 @@ Desktopowa aplikacja Piotra Grodnego i Marcina Gurdziela. Rok akademicki 2026/20
 
 1. Rozpakuj cały `RekrutacjaPK-Windows-x64.zip` do zapisywalnego folderu na Windows x64.
 2. Uruchom `RekrutacjaPK.exe` albo `Uruchom.bat` i wybierz sposób pracy. „Na tym komputerze” uruchamia samodzielną demonstrację. „Uruchom serwer dla zespołu” udostępnia wspólny nabór. „Połącz z serwerem w sieci” wyszukuje serwery PK. Pakiet zawiera Pythona i PostgreSQL.
-3. Na ekranie logowania wybierz z listy konto: kandydatka, komisja lub administrator. Hasło jest generowane dla tej kopii i uzupełnia się automatycznie.
+3. W aplikacji Windows zaloguj się jako administrator. Kandydat i komisja otwierają portal webowy z ekranu logowania. Konta przykładowe korzystają z hasła generowanego dla danej instalacji.
 
 Do przekazania programu wyślij ZIP. W trybie klienta dane pozostają na wybranym serwerze. Osobna baza powstaje tylko po wybraniu pracy lokalnej lub uruchomienia własnego serwera. Aby przenieść aktualne dane, użyj kopii z panelu administratora. Kopiowanie żywego katalogu PostgreSQL podczas pracy programu nie jest kopią bezpieczeństwa.
 
@@ -34,9 +34,12 @@ Dokumenty z profilu są widoczne już w szkicu zgłoszenia. Przy każdym wymagan
 - Komisja i administrator tworzą oferty przed pierwszą turą danego stopnia. W szczegółach oferty wybierają limit, minimum, opłatę, czesne dla trybów odpłatnych, rozszerzenia, kwalifikacje i wymagania portfolio. Ranking można przeszukać według kierunku, wydziału, stopnia i trybu.
 - Pulpit pokazuje termin naboru, stan wniosku o akademik, karuzelę zdjęć i materiały PK. Podcast można otworzyć w Spotify lub YouTube. Ikony Facebooka i Instagrama otwierają profile PK, a kafelek radia prowadzi do informacji o stacji.
 - „Poznaj Kraków” jest dostępne w panelu kandydata i w trybie gościa. Zawiera zdjęcia, propozycje spacerów oraz odnośniki do muzeów, miejskiego przewodnika i mapy.
-- Po osiągnięciu minimum potwierdzonych miejsc kandydat widzi instrukcje aktywacji konta PK, Deltę, informacje o planie zajęć i Adapciaku. Po uruchomieniu oferty powiadomienie trafia do aplikacji. Instrukcje prowadzą do usług i stron uczelni.
+- Po osiągnięciu minimum potwierdzonych miejsc kandydat widzi instrukcje aktywacji konta PK, Deltę, informacje o planie zajęć i Adapciaku. Po uruchomieniu oferty powiadomienie trafia do aplikacji. Podgląd legitymacji po ślubowaniu ma ważność od 1 października roku rozpoczęcia edycji do 31 marca włącznie.
 - Administrator prowadzi nabór demo etapami, przygotowuje pustą edycję do ustawiania katalogu albo dodaje do niej kandydatów z różnymi stanami. Może utworzyć kopię bazy, zdjęć i dokumentów.
-- Zarejestrowany kandydat może zapisać dodatkowy adres e-mail do powiadomień. Czerwona kropka w menu informuje o nieodczytanych pozycjach. Podgląd legitymacji po ślubowaniu ma ważność od 1 października roku rozpoczęcia edycji do 31 marca włącznie.
+- Kandydat może zapisać dodatkowy adres do powiadomień. Licznik przy „Powiadomieniach” pokazuje liczbę nieprzeczytanych wiadomości. Każdą można oznaczyć osobno, a odnośniki prowadzą m.in. do zgłoszenia, wyniku przydziału akademika lub rozmowy z komisją.
+- W „FAQ i kontakt” gość przeczyta odpowiedzi na pytania o nabór. Zalogowany kandydat może też napisać do komisji, która odpowiada w „Rozmowach z kandydatami”.
+- Kandydat i komisja zmieniają hasło w menu konta „Hasło i bezpieczeństwo”. Administrator ma tę opcję w „Administracja → Konta i pomoc”, gdzie może także zablokować konto lub usunąć zgłoszenie spoza publikacji w trwającym naborze.
+- Komisja i administrator pobierają CSV przyjętych w oknie opublikowanych list konkretnej oferty.
 
 ### Włączanie poczty
 
@@ -80,7 +83,7 @@ Każda oferta ma niezależne zgłoszenie i opłatę. Kwota początkowa to 85 zł
 
 ## Praca nad kodem
 
-Python 3.13 x64. W nowej kopii źródeł:
+Python 3.13+ x64. W nowej kopii źródeł:
 
 ```powershell
 python -m venv .venv
@@ -90,15 +93,18 @@ python -m venv .venv
 
 Folder `vendor/pgsql` musi zawierać katalogi `bin`, `lib`, `share` z [pakietu binarnego PostgreSQL 17.12 dla Windows x64](https://www.enterprisedb.com/download-postgresql-binaries). Gotowy pakiet Windows zawiera te katalogi. Przy pracy ze źródłami pobierz PostgreSQL od dystrybutora.
 
+W kopii źródeł `Uruchom.bat` w pierwszej kolejności korzysta z jej lokalnego `.venv`. Opcjonalny tunel HTTPS Cloudflare wymaga pliku `vendor/cloudflared/cloudflared.exe` lub polecenia `cloudflared` dostępnego w `PATH`. Skrypt budowania dołącza plik `cloudflared.exe` znaleziony w katalogu `vendor/cloudflared`.
+
 W PyCharm wybierz **File → Open** i wskaż cały folder projektu zawierający `start.py`, `desktop` i `admissions`. Ustaw interpreter Python 3.13 z tego projektu, a potem uruchom `start.py` poleceniem **Run**. Interfejs jest w `desktop/`, reguły i API w `admissions/`, a schemat PostgreSQL w `database/`.
 
 ```powershell
+python start.py --web 8000
 python start.py --test
 python start.py --benchmark
 python start.py --benchmark-query
 python tools/e2e_smoke.py
-python -m pip install pyinstaller==6.22.3
-python build_portable.py
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+.\.venv\Scripts\python.exe build_portable.py
 ```
 
 Pakiet przenośny powstaje w `dist/v1.0/RekrutacjaPK`. Polecenie `python tools/package_source.py` tworzy oddzielny ZIP do GitHuba z kodem, migracjami, dokumentacją i grafikami. Katalog zawierający `runtime` jest kopią z danymi użytkownika. Do GitHuba trafiają źródła, a paczkę Windows można przypiąć osobno do wydania.
@@ -133,3 +139,40 @@ Migracja 0011 rozdziela telefon, portfolio i e-mail na niezależne fakty; profil
 Instrukcje: [użytkownik](architecture/INSTRUKCJA-UZYTKOWNIKA.md), [administrator bazy](database/ADMINISTRACJA.md), [modele do narzędzia](database/MODELE.md). Nowe N07 mierzy 30 odczytów katalogu jednym lokalnym klientem.
 
 `python tools/package_source.py --github-dir` tworzy źródłowy ZIP i osobny katalog do publikacji. Eksport zawiera kod, migracje, zdjęcia, mapy, ikony i dokumentację techniczną. Karuzela zawiera zdjęcia kampusu, panoramy Krakowa, stanowiska robotycznego i Zakrzówka. Prywatne materiały, runtime, dokumenty i binaria vendor pozostają poza źródłami.
+
+## Portal webowy i uproszczone połączenie (rozszerzenie v1.1)
+
+Ten sam serwer Django obok `/api/*` udostępnia **Portal Webowy** (`web/`, Django Templates + HTMX + Alpine.js — 100% Python, bez Node.js, z lokalnymi bibliotekami i offline mapami na `<canvas>`).
+
+- **Gość, Kandydat i Komisja** pracują w zwykłej przeglądarce na komputerze lub telefonie — bez pobierania pakietu Windows i bez przesyłania plików `.json`.
+- **Administratorzy** korzystają z aplikacji desktopowej (na komputerze serwera oraz z innych komputerów przez LAN z kodem parowania lub przez publiczny link HTTPS z tunelu). Konto `admin` nie loguje się w portalu webowym.
+- Jasny i ciemny motyw można wybrać w **Menu konta** w portalu lub przez **Menu konta → Wygląd** w aplikacji desktopowej. Wybór zapisuje się na koncie i jest stosowany po zalogowaniu na innym urządzeniu.
+- W **Administracja → Portal webowy i połączenie zespołu** dostępny jest kod QR, przycisk **Włącz tunel HTTPS (Cloudflare)** (`cloudflared` w `vendor/cloudflared` lub w `PATH`) oraz pole na stały adres HTTPS (np. Tailscale Funnel).
+- W **Administracja → Konta, interwencje i kopie zapasowe** administrator może wyszukać dowolne konto, wygenerować użytkownikowi nowy jednorazowy kod odzyskiwania, awaryjnie wyłączyć TOTP lub wylogować aktywne sesje (każda interwencja trafia do `AuditEvent`).
+
+## Architektura mikroserwisowa, Apache Kafka i CI/CD (v2.0)
+
+Obok samodzielnego trybu lokalnego Windows (`Uruchom.bat`) projekt udostępnia pełny stos **4 niezależnych mikroserwisów** połączonych przez **Apache Kafka 3.9 (KRaft)** oraz potok **CI/CD GitHub Actions** (`.github/workflows/ci.yml`):
+
+- **`pk-api-gateway`** (`microservices/api-gateway/`): punkt wejścia (routing, `X-Request-ID`, rate-limiting `429`, `/gateway/health`, `/gateway/metrics`).
+- **`pk-web-client`** (`microservices/client-service/`): niezależny mikroserwis kliencki (**zero dostępu do baz danych**, komunikacja wyłącznie z API Gateway).
+- **`pk-admissions-core`** (`microservices/admissions-service/`): jądro domenowe Django/DRF + własna baza PostgreSQL 17 (6NF) + producent zdarzeń Apache Kafka (`admissions/kafka_events.py` z `transaction.on_commit`).
+- **`pk-notification-audit`** (`microservices/notification-audit-service/`): konsument Apache Kafka z własną niezależną bazą danych (*Database per Service*), idempotencją po `event_id`, DLQ (`pk.admissions.dlq`) i metrykami opóźnienia P95 (`/events/metrics`).
+
+```powershell
+# Uruchomienie całego stosu mikroserwisowego (Docker + Kafka KRaft + 2× PostgreSQL 17)
+docker compose up --build
+
+# Uruchomienie dedykowanego, odizolowanego stosu kontenerów dla konkretnego klienta (uczelni)
+python tools/provision_tenant.py --tenant uczelnia_b --port 8082
+docker compose -p pk-tenant-uczelnia_b --env-file .env.tenant-uczelnia_b -f docker-compose.tenant.yml up -d --build
+
+# Testy niezależnych mikroserwisów i przepływu zdarzeń Kafka (bez wymogu Dockera)
+python tools/test_microservices.py
+```
+
+Pełna dokumentacja architektury mikroserwisów, cyklu życia oprogramowania i analizy biznesowej:
+- [Architektura mikroserwisowa całej uczelni i Apache Kafka](architecture/ARCHITEKTURA-MIKROSERWISY.md)
+- [Cykl życia oprogramowania, strategia testowania i CI/CD](architecture/CYKL-ZYCIA-I-TESTOWANIE.md)
+- [Kontekst biznesowy, interesariusze i analiza ryzyka](architecture/KONTEKST-BIZNESOWY-I-RYZYKA.md)
+- [Diagram mikroserwisów i Kafki](architecture/models/mikroserwisy-kafka.puml) · [Diagram klas z metodami](architecture/models/klasy-mikroserwisy.puml) · [Konteneryzacja per klient](architecture/models/konteneryzacja-klient.puml)

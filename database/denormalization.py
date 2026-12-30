@@ -1,6 +1,6 @@
-"""Measured 2NF/3NF violation and aggregate projection on isolated TEMP copies.
+"""Pomiar kontrolowanego naruszenia 2NF/3NF i projekcji agregatowej na izolowanych kopiach TEMP.
 
-No permanent application data or planner switches are changed.
+Eksperyment nie modyfikuje trwałych danych aplikacji ani flag optymalizatora PostgreSQL.
 """
 from datetime import datetime, timezone
 from pathlib import Path
@@ -99,11 +99,13 @@ ORDER BY c.offer_id,c.subject
 
 
 def digest(rows):
+    """Zwraca skrót SHA-256 zbioru wierszy do weryfikacji równoważności wyników."""
     return hashlib.sha256(repr(rows).encode('utf-8')).hexdigest()
 
 
 def measure(conn, query, repeats):
-    conn.execute(query).fetchall()  # warm-up outside the measurements
+    """Wykonuje rozgrzewkę zapytania, a następnie zbiera plany EXPLAIN (ANALYZE, BUFFERS)."""
+    conn.execute(query).fetchall()  # rozgrzewka poza pomiarami
     plans = [conn.execute('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ' + query).fetchone()[0][0] for _ in range(repeats)]
     times = [p['Execution Time'] for p in plans]
     return {'median_ms': statistics.median(times), 'runs_ms': times, 'plans': plans,
@@ -111,6 +113,7 @@ def measure(conn, query, repeats):
 
 
 def run(rows=100000, repeats=7, output=None):
+    """Przeprowadza pomiar odczytów, spójności wyzwalaczy DML oraz narzutu zapisu na tabelach TEMP."""
     out = Path(output) if output else DATA / 'benchmarks' / ('denormalization-' + datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S'))
     out.mkdir(parents=True, exist_ok=True)
     params = dict(host='127.0.0.1', port=os.environ['PK_DB_PORT'], user=os.environ['PK_DB_USER'],
@@ -123,7 +126,7 @@ def run(rows=100000, repeats=7, output=None):
         evidence['postgresql'] = conn.execute('SELECT version()').fetchone()[0]
         evidence['settings'] = dict(conn.execute("""SELECT name,setting FROM pg_settings WHERE name IN
           ('shared_buffers','work_mem','effective_cache_size','random_page_cost','max_parallel_workers_per_gather')""").fetchall())
-        # A setup contains multiple statements; client-side binding preserves safe literals.
+        # Skrypt inicjalizujący zawiera wiele poleceń; bindowanie po stronie klienta zachowuje bezpieczne literały.
         with psycopg.ClientCursor(conn) as setup_cursor:
             setup_cursor.execute(SETUP, {'rows': rows})
         baseline = conn.execute(NORMALIZED).fetchall()
@@ -141,7 +144,7 @@ def run(rows=100000, repeats=7, output=None):
         evidence['estimated_cost_reduction_pct'] = 100*(1-evidence['after']['total_cost']/evidence['before']['total_cost'])
         evidence['projection_bytes'] = conn.execute("SELECT pg_total_relation_size('dn_catalog')+pg_total_relation_size('dn_stats')").fetchone()[0]
 
-        # Every event is checked in both directions (including count multiplicity).
+        # Każde zdarzenie DML jest weryfikowane w obu kierunkach (z uwzględnieniem krotności wierszy).
         offer, other = [r[0] for r in conn.execute('SELECT id FROM dn_offer ORDER BY id LIMIT 2')]
         subject = conn.execute('SELECT subject FROM dn_subject WHERE offer_id=%s ORDER BY subject LIMIT 1', [offer]).fetchone()[0]
         operations = [
@@ -164,7 +167,7 @@ def run(rows=100000, repeats=7, output=None):
             evidence['dml_checks'].append({'event': label, 'equal': True, 'rows': len(left), 'sha256': digest(left)})
         conn.execute('ROLLBACK TO SAVEPOINT checks')
 
-        # Same table layout/indexes, same 1000-row DML, rollback each sample.
+        # Ten sam układ tabel i indeksów oraz te same 1000 operacji DML; każda próbka jest wycofywana.
         evidence['write_1000'] = {}
         for label, template in [
             ('INSERT', "INSERT INTO {table} SELECT id+%(rows)s,offer_id,status FROM dn_plain WHERE id<=1000"),
@@ -185,7 +188,7 @@ def run(rows=100000, repeats=7, output=None):
                 times = [p['Execution Time'] for p in plans]
                 evidence['write_1000'][label][variant] = {'median_ms': statistics.median(times), 'runs_ms': times, 'plans': plans}
         assert conn.execute(NORMALIZED).fetchall() == conn.execute(DENORMALIZED).fetchall()
-        conn.rollback()  # DROP all TEMP objects/functions; canonical relations were only read.
+        conn.rollback()  # usunięcie wszystkich obiektów i funkcji TEMP; relacje kanoniczne były tylko czytane
     (out / 'setup.sql').write_text(SETUP.replace('%(rows)s', str(rows)).replace('%%', '%'), encoding='utf-8')
     (out / 'summary.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf-8')
     lines = ['# Pomiar denormalizacji', '', evidence['scope'], '',

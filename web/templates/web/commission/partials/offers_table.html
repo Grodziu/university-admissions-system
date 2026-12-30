@@ -1,0 +1,46 @@
+<div class="table-wrap staff-table-wrap">
+  <table class="staff-table offers-table" role="table" aria-label="Oferty studiów i publikacje">
+    <colgroup><col><col><col><col><col><col><col></colgroup>
+    <thead>
+      <tr>
+        <th>Kierunek</th>
+        <th>Wydz.</th>
+        <th class="num" title="Limit / Minimum uruchomienia">Lim./Min.</th>
+        <th class="num" title="Potwierdzone miejsca">Potw.</th>
+        <th class="num" title="Oczekujące na weryfikację">Weryf.</th>
+        <th>Stan publikacji</th>
+        <th>Akcje</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for o in offers %}
+        <tr>
+          <td class="staff-row-title">
+            <strong class="pk-marquee-box" title="{{ o.name }}">{{ o.name }}</strong>
+            <div class="field-hint">{% if o.degree == 'PG' %}Studia podyplomowe{% else %}{{ o.degree }} stopień{% endif %} · {% if o.mode == 'S' %}Stacjonarne{% else %}Niestacjonarne{% endif %}</div>
+          </td>
+          <td data-label="Wydział"><span class="chip">{{ o.faculty }}</span></td>
+          <td class="num" data-label="Limit / minimum">{{ o.capacity }}/{{ o.minimum }}</td>
+          <td class="num" data-label="Potwierdzone"><strong>{{ o.confirmed }}</strong></td>
+          <td class="num" data-label="Do weryfikacji">{{ o.pending_review }}</td>
+          <td data-label="Publikacja">
+            <span class="chip chip-wrap {% if o.publication_phase == 'ready' %}chip-teal{% elif o.publication_phase == 'published' %}chip-info{% elif o.publication_phase == 'review' %}chip-warn{% else %}chip-muted{% endif %}">
+              {{ o.publication_message }}
+            </span>
+          </td>
+          <td class="staff-row-actions">
+            <div class="btn-row">
+              <a class="btn btn-secondary btn-xs" href="/komisja/ranking/{{ o.id }}">Ranking</a>
+              <a class="btn btn-secondary btn-xs" href="/komisja/kierunki/{{ o.id }}/publikacje">Listy</a>
+              {% if o.configurable %}
+                <a class="btn btn-secondary btn-xs" href="/komisja/kierunki/{{ o.id }}/edytuj">Warunki</a>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" style="color:var(--pk-muted);">Brak ofert pasujących do filtrów.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

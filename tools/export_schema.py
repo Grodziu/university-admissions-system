@@ -1,4 +1,4 @@
-"""Export the actual PostgreSQL DDL, without rows, credentials or role grants."""
+"""Eksport rzeczywistego schematu DDL z PostgreSQL (pg_dump --schema-only), bez wierszy, haseł i uprawnień ról."""
 from pathlib import Path
 import os
 import subprocess
@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from portable import DATA, PG, HIDDEN, config, start_database, stop_database
 
+# Zapamiętanie stanu usługi PostgreSQL, aby zatrzymać ją po eksporcie tylko wtedy, gdy uruchomił ją ten skrypt.
 cfg = config()
 running = subprocess.run([str(PG / 'pg_ctl.exe'), '-D', str(DATA / 'postgres'), 'status'],
                          capture_output=True, creationflags=HIDDEN).returncode == 0

@@ -1,4 +1,4 @@
-"""Format and checksum validation for the candidate's PESEL."""
+"""Walidacja formatu, zakodowanej daty urodzenia oraz cyfry kontrolnej numeru PESEL kandydata."""
 import re
 from datetime import date
 
@@ -6,11 +6,13 @@ from .domain import RuleError
 
 
 def check_digit(digits):
+    """Oblicza cyfrę kontrolną numeru PESEL na podstawie pierwszych 10 cyfr."""
     weights = (1, 3, 7, 9, 1, 3, 7, 9, 1, 3)
     return str(-sum(int(digit) * weight for digit, weight in zip(digits, weights)) % 10)
 
 
 def normalize_pesel(value):
+    """Weryfikuje poprawność 11-cyfrowego numeru PESEL (data urodzenia z kodowaniem stulecia i suma kontrolna)."""
     pesel = str(value).strip()
     if not re.fullmatch(r'[0-9]{11}', pesel):
         raise RuleError('PESEL powinien mieć dokładnie 11 cyfr.')
@@ -26,7 +28,7 @@ def normalize_pesel(value):
 
 
 def demo_pesel(serial):
-    # Format-valid fixture with a future birth date. Never use a registrable identity.
+    # Poprawny formalnie fikcyjny PESEL z przyszłą datą urodzenia (rok 2290+); nie koliduje z realnymi osobami.
     day, suffix = divmod(serial, 10000)
     fixture_date = date.fromordinal(date(2290, 1, 1).toordinal() + day)
     digits = f'{fixture_date.year % 100:02}{fixture_date.month + 60:02}{fixture_date.day:02}{suffix:04}'

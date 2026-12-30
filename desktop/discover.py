@@ -1,14 +1,18 @@
+"""Podstrony informacyjne (Odkryj PK, Życie na PK), katalog kierunków oraz okna szczegółów oferty."""
+from copy import deepcopy
 from decimal import Decimal
+from html import escape
 
 from PySide6.QtCore import QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QFrame, QGridLayout, QLineEdit, QTextEdit, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QLineEdit, QMessageBox, QTextEdit, QWidget
 
 from portable import ROOT
+from .media import load_editorial_pixmap
 from .pages import DEGREES, date, dialog
-from .pk_content import (CAMPUS_CARDS, CAMPUS_MAP, CAMPUS_URL, DISCOVERY_CARDS,
-                         FACULTY_IMAGES, FEES_URL, IMAGES, INFORMATOR_URL,
-                         PG_SOURCE, PROGRAMME_STORIES, SYLLABUS_URL)
+from admissions.content import (CAMPUS_CARDS, CAMPUS_MAP, CAMPUS_URL, DISCOVERY_CARDS,
+                                 FACULTY_IMAGES, FEES_URL, IMAGES, INFORMATOR_URL,
+                                 PG_SOURCE, PROGRAMME_STORIES, SYLLABUS_URL)
 from .visuals import tint, wr_formula
 from .widgets import MUTED, NAVY, box, button, card, chip, combo, field, label, line_icon
 from .offer_form import OfferTerms
@@ -21,20 +25,32 @@ def website(text, url):
     return link
 
 
-def image_credit(file):
-    credit, url = IMAGES[file]
+def credit_label(text, url=''):
     item = label('', 10, MUTED)
-    item.setTextFormat(Qt.TextFormat.RichText)
-    item.setText(f'<a style="color:#53667E;" href="{url}">{credit}</a>')
-    item.setOpenExternalLinks(True)
-    item.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    if not text:
+        item.hide()
+        return item
+    if url:
+        item.setTextFormat(Qt.TextFormat.RichText)
+        item.setText(f'<a href="{escape(url)}">{escape(text)}</a>')
+        item.setOpenExternalLinks(True)
+        item.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    else:
+        item.setText(text)
     return item
 
 
+def image_credit(file):
+    credit, url = IMAGES.get(file, ('', ''))
+    return credit_label(credit, url)
+
+
 class PhotoHero(QFrame):
-    def __init__(self, title, subtitle, photo, actions, height=260, accent=NAVY):
+    """Baner nagłówkowy ze zdjęciem w tle, gradientem czytelności oraz przyciskami akcji."""
+
+    def __init__(self, title, subtitle, photo, actions, height=260, accent=NAVY, client=None):
         super().__init__()
-        self.photo = QPixmap(str(ROOT / 'assets' / photo))
+        self.photo = load_editorial_pixmap(client, photo, 'kampus-pk.jpg')
         self.accent = QColor(accent)
         self.accent.setAlpha(83)
         self.setMinimumHeight(height)
@@ -81,50 +97,136 @@ class PhotoHero(QFrame):
 
 
 class DiscoveryPages:
-    def discovery_hero(self, title, subtitle, actions):
-        hero = PhotoHero(title, subtitle, 'kampus-pk.jpg', actions, 244)
+    """Miksin podstron prezentujących ofertę studiów, treści redakcyjne i kontekstowy pasek CMS."""
+
+    def _cms_toolbar(self, section_key, page_label, *, allow_add_card=True):
+        """Renderuje pasek przełączania trybu edycji CMS widoczny wyłącznie dla administratora."""
+        if self.role != 'admin':
+            return
+        from .cms_dialogs import open_guide_card_dialog, open_guide_links_dialog, open_hero_edit_dialog
+        bar = QFrame()
+        bar.setObjectName('cmsBar')
+        editing = bool(getattr(self, 'cms_edit_mode', False))
+        bar.setProperty('editing', editing)
+        row = box(bar, horizontal=True, margins=10, spacing=8)
+        row.addWidget(chip('TRYB EDYCJI AKTYWNY' if editing else f'PODGLĄD PORTALU · {page_label.upper()}',
+                           NAVY if editing else MUTED, '#D8E8FA' if editing else '#EAEFF5'))
+        row.addStretch()
+
+        def flip():
+            self.cms_edit_mode = not bool(getattr(self, 'cms_edit_mode', False))
+            self.navigate(self.current)
+
+        if editing:
+            row.addWidget(button('Edytuj baner i zdjęcie', lambda: open_hero_edit_dialog(self, section_key), secondary=True))
+            row.addWidget(button('Edytuj linki', lambda: open_guide_links_dialog(self, section_key), secondary=True))
+            if allow_add_card:
+                row.addWidget(button('+ Dodaj kartę', lambda: open_guide_card_dialog(self, section_key), secondary=True))
+            def reset_sec():
+                if QMessageBox.question(self, 'Przywróć domyślne', f'Przywrócić domyślną treść i grafiki dla strony „{page_label}”?') == QMessageBox.StandardButton.Yes:
+                    self.mutate({'action': 'admin_reset_editorial', 'section': section_key})
+            row.addWidget(button('Przywróć domyślne', reset_sec, secondary=True))
+            row.addWidget(button('Zakończ edycję', flip))
+        else:
+            row.addWidget(button('Edytuj tę stronę', flip))
+        self.content.addWidget(bar)
+
+    def _move_guide_card(self, section_key, idx, delta):
+        data = deepcopy(self.editorial_data()[section_key])
+        cards = data['cards']
+        new_idx = idx + delta
+        if not (0 <= new_idx < len(cards)):
+            return
+        cards[idx], cards[new_idx] = cards[new_idx], cards[idx]
+        self.mutate({'action': 'admin_update_editorial', 'section': section_key, 'payload': data})
+
+    def _delete_guide_card(self, section_key, idx):
+        data = deepcopy(self.editorial_data()[section_key])
+        if len(data['cards']) <= 1:
+            QMessageBox.information(self, 'Usuwanie karty', 'Na stronie musi pozostać co najmniej jedna karta.')
+            return
+        title = data['cards'][idx].get('title', 'karta')
+        if QMessageBox.question(self, 'Usuń kartę', f'Usunąć kartę „{title}”?') != QMessageBox.StandardButton.Yes:
+            return
+        data['cards'].pop(idx)
+        self.mutate({'action': 'admin_update_editorial', 'section': section_key, 'payload': data})
+
+    def discovery_hero(self, hero_data, actions):
+        img = hero_data.get('image') or 'kampus-pk.jpg'
+        hero = PhotoHero(hero_data.get('title', ''), hero_data.get('subtitle', ''), img, actions, 244, client=self.client)
         hero.setFixedHeight(244)
         self.content.addWidget(hero)
-        self.content.addWidget(image_credit('kampus-pk.jpg'))
+        cred = credit_label(hero_data.get('credit_text', ''), hero_data.get('credit_url', ''))
+        if hero_data.get('credit_text'):
+            self.content.addWidget(cred)
 
     def page_discover(self):
+        disc = self.editorial_data()['discover']
+        dlinks = disc['links']
+        self._cms_toolbar('discover', 'Odkryj PK')
         self.discovery_hero(
-            'Zaprojektuj swoją przyszłość na PK',
-            'Sprawdź, co możesz tworzyć na studiach technicznych w Krakowie i gdzie rozwijać własne projekty.',
-            [button('Przeglądaj kierunki', lambda: self.navigate('catalog'), secondary=True)])
+            disc.get('hero') or {
+                'title': 'Zaprojektuj swoją przyszłość na PK',
+                'subtitle': 'Sprawdź, co możesz tworzyć na studiach technicznych w Krakowie i gdzie rozwijać własne projekty.',
+                'image': 'kampus-pk.jpg',
+                'credit_text': IMAGES['kampus-pk.jpg'][0],
+                'credit_url': IMAGES['kampus-pk.jpg'][1],
+            },
+            [button('Przeglądaj kierunki', lambda: self.navigate('catalog'), secondary=True)],
+        )
         materials, row = card(18)
         row.addWidget(label('Zaplanuj studia', 20, NAVY, True))
         links = box(horizontal=True)
-        for title, url in [('Informator 2027/28', INFORMATOR_URL), ('Programy i sylabusy', SYLLABUS_URL),
-                           ('Oferta podyplomowa', PG_SOURCE)]:
+        for title, url in [('Informator 2027/28', dlinks['informator_url']),
+                           ('Programy i sylabusy', dlinks['syllabus_url']),
+                           ('Oferta podyplomowa', dlinks['pg_source'])]:
             links.addWidget(website(title, url), 1)
         row.addLayout(links)
         self.content.addWidget(materials)
         self.content.addWidget(button('Poznaj wykładowców i ich specjalizacje', lambda:self.navigate('lecturers'), secondary=True))
         self.content.addWidget(label('Poza zajęciami', 22, NAVY, True))
-        self.resource_cards(DISCOVERY_CARDS)
+        cards = [(c['title'], c['description'], c['action'], c['url']) for c in disc['cards']]
+        self.resource_cards(cards, section_key='discover')
         self.content.addWidget(button('Poznaj życie na PK', lambda: self.navigate('campus'), secondary=True))
         self.content.addStretch()
 
     def page_campus(self):
+        camp = self.editorial_data()['campus']
+        clinks = camp['links']
+        self._cms_toolbar('campus', 'Życie na PK')
         self.discovery_hero(
-            'Życie na PK', 'Znajdź swoje miejsce na kampusie, wejdź do zespołu projektowego i zobacz dostępne wsparcie.',
-            [website('Kampusy Politechniki', CAMPUS_URL), website('Mapa', CAMPUS_MAP)])
-        self.resource_cards(CAMPUS_CARDS)
+            camp.get('hero') or {
+                'title': 'Życie na PK',
+                'subtitle': 'Znajdź swoje miejsce na kampusie, wejdź do zespołu projektowego i zobacz dostępne wsparcie.',
+                'image': 'kampus-pk.jpg',
+                'credit_text': IMAGES['kampus-pk.jpg'][0],
+                'credit_url': IMAGES['kampus-pk.jpg'][1],
+            },
+            [website('Kampusy Politechniki', clinks['campus_url']), website('Mapa', clinks['campus_map'])],
+        )
+        cards = [(c['title'], c['description'], c['action'], c['url']) for c in camp['cards']]
+        self.resource_cards(cards, section_key='campus')
         self.content.addStretch()
 
     def page_krakow(self):
         from .krakow import show_krakow
-        show_krakow(self.content)
+        show_krakow(self.content, self.editorial_data()['krakow'],
+                    client=self.client, admin_host=self if self.role == 'admin' else None)
 
     def page_lecturers(self):
         from .lecturers import LecturerExplorer
-        self.content.addWidget(LecturerExplorer())
+        self.content.addWidget(LecturerExplorer(
+            self.editorial_data()['lecturers'],
+            client=self.client, admin_host=self if self.role == 'admin' else None,
+        ))
         self.content.addStretch()
 
-    def resource_cards(self, items):
+    def resource_cards(self, items, section_key=None):
         styles = [('discover', '#007CAD'), ('housing', '#147D69'), ('campus', '#714696'),
                   ('profile', '#955C19'), ('applications', '#A3236C'), ('external', '#1B609B')]
+        editing = bool(section_key and self.role == 'admin' and getattr(self, 'cms_edit_mode', False))
+        if editing:
+            from .cms_dialogs import open_guide_card_dialog
         for start in range(0, len(items), 2):
             row = box(horizontal=True, spacing=16)
             for i, (title, description, action, url) in enumerate(items[start:start + 2], start):
@@ -139,15 +241,41 @@ class DiscoveryPages:
                 body.addLayout(heading)
                 body.addWidget(label(description, 14, MUTED, wrap=True))
                 body.addStretch()
-                body.addWidget(website(action, url))
+                if editing:
+                    ctrl = box(horizontal=True, spacing=6)
+                    ctrl.addWidget(website(action, url), 1)
+                    b_up = button('‹', lambda _=False, sk=section_key, idx=i: self._move_guide_card(sk, idx, -1), secondary=True)
+                    b_dn = button('›', lambda _=False, sk=section_key, idx=i: self._move_guide_card(sk, idx, 1), secondary=True)
+                    b_up.setToolTip('Przesuń wcześniej'); b_dn.setToolTip('Przesuń później')
+                    b_up.setProperty('compact', True); b_dn.setProperty('compact', True)
+                    b_up.setFixedWidth(34); b_dn.setFixedWidth(34)
+                    b_up.setEnabled(i > 0); b_dn.setEnabled(i < len(items) - 1)
+                    b_ed = button('Edytuj', lambda _=False, sk=section_key, idx=i: open_guide_card_dialog(self, sk, idx), secondary=True)
+                    b_del = button('Usuń', lambda _=False, sk=section_key, idx=i: self._delete_guide_card(sk, idx), danger=True)
+                    for b in (b_up, b_dn, b_ed, b_del):
+                        ctrl.addWidget(b)
+                    body.addLayout(ctrl)
+                else:
+                    body.addWidget(website(action, url))
                 row.addWidget(panel, 1)
             self.content.addLayout(row)
 
     def page_catalog(self):
+        """Buduje wyszukiwarkę i responsywną siatkę kierunków z filtrami stopnia, trybu oraz wydziału."""
         staff = self.role in ['admin', 'commission']
+        self.batch_publish_button = None
+        trailing = None
+        if staff:
+            trailing = box(horizontal=True, spacing=8)
+            trailing.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            if self.data.get('can_create_offer'):
+                trailing.addWidget(button('Dodaj ofertę studiów', self.new_offer))
+            self.batch_publish_button = button('Opublikuj gotowe listy…', self.select_publications, secondary=True)
+            trailing.addWidget(self.batch_publish_button)
         self.title('Kierunki i listy' if staff else 'Znajdź swój kierunek',
                    'Wybierz kierunek, aby zobaczyć stan listy dla danego trybu i stopnia.' if staff else
-                   'Zobacz, czego możesz się nauczyć i gdzie wykorzystać te umiejętności. Wybierz stopień, wydział lub tryb.')
+                   'Zobacz, czego możesz się nauczyć i gdzie wykorzystać te umiejętności. Wybierz stopień, wydział lub tryb.',
+                   trailing=trailing)
         saved = self.filters.get('catalog', {})
         row = box(horizontal=True)
         self.search = QLineEdit(saved.get('search', ''))
@@ -162,16 +290,8 @@ class DiscoveryPages:
             item.setCurrentIndex(max(0, item.findData(saved.get(key))))
             row.addWidget(item, 1)
         self.content.addLayout(row)
-        summary = box(horizontal=True)
-        self.catalog_count = label('', 13, MUTED, wrap=True)
-        summary.addWidget(self.catalog_count, 1)
-        self.batch_publish_button = None
-        if staff:
-            if self.data.get('can_create_offer'):
-                summary.addWidget(button('Dodaj ofertę studiów', self.new_offer))
-            self.batch_publish_button = button('Opublikuj gotowe listy…', self.select_publications, secondary=True)
-            summary.addWidget(self.batch_publish_button)
-        self.content.addLayout(summary)
+        self.catalog_count = label('', 12, MUTED, wrap=True)
+        self.content.addWidget(self.catalog_count)
         container = QWidget()
         self.grid = QGridLayout(container)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -209,7 +329,7 @@ class DiscoveryPages:
         for i, variants in enumerate(groups.values()):
             o = next((v for v in variants if v['mode'] == 'S'), variants[0])
             frame, content = card(18)
-            frame.setStyleSheet(f"QFrame#card {{background:white; border:1px solid #DEE6F1; border-top:5px solid {o['color']}; border-radius:14px;}}")
+            frame.setStyleSheet(f"QFrame#card {{border-top:5px solid {o['color']};}}")
             heading = box(horizontal=True)
             titles = box(spacing=6)
             titles.addWidget(chip(o['faculty'] + (' + ' + ', '.join(o['partners']) if o['partners'] else ''), NAVY, tint(o['color'])))
@@ -228,10 +348,18 @@ class DiscoveryPages:
                 for variant in variants:
                     content.addWidget(label(f"{variant['mode_label']} · {variant['publication_message']}", 12, MUTED, wrap=True))
             else:
-                pitch = PROGRAMME_STORIES.get(o['name'], (o['description'], '', ''))[0]
+                story = o.get('story') or {}
+                pitch = story.get('lead') or PROGRAMME_STORIES.get(o['name'], (o['description'], '', ''))[0]
                 content.addWidget(label(pitch, 13, wrap=True))
-            content.addWidget(button('Otwórz listy  →' if staff else 'Poznaj kierunek  →',
-                                     lambda checked=False, offer=o: self.offer_dialog(offer), secondary=True))
+            if self.role == 'admin':
+                from .cms_dialogs import open_program_edit_dialog
+                act_row = box(horizontal=True, spacing=8)
+                act_row.addWidget(button('Otwórz listy  →', lambda checked=False, offer=o: self.offer_dialog(offer), secondary=True), 1)
+                act_row.addWidget(button('Edytuj kierunek', lambda checked=False, pid=o['program_id']: open_program_edit_dialog(self, pid), secondary=True))
+                content.addLayout(act_row)
+            else:
+                content.addWidget(button('Otwórz listy  →' if staff else 'Poznaj kierunek  →',
+                                         lambda checked=False, offer=o: self.offer_dialog(offer), secondary=True))
             self.grid.addWidget(frame, i // cols, i % cols)
         for col in range(cols):
             self.grid.setColumnStretch(col, 1)
@@ -239,6 +367,7 @@ class DiscoveryPages:
             self.grid.addWidget(label('Brak kierunków pasujących do filtrów.', 16, MUTED), 0, 0)
 
     def offer_dialog(self, offer):
+        """Otwiera okno szczegółów kierunku z przełącznikiem trybów (widok kandydata lub panel komisji)."""
         staff = self.role in ['commission', 'admin']
         d = dialog(self, offer['name'], offer['faculty_name'] + ' · ' + offer['degree_label'], 890, accent=offer['color'])
         variants = [o for o in self.offers if (o['program_id'], o['degree']) == (offer['program_id'], offer['degree'])]
@@ -274,11 +403,19 @@ class DiscoveryPages:
         d.exec()
 
     def describe_offer(self, d, o, layout, actions):
-        pitch, project, career = PROGRAMME_STORIES.get(o['name'], (o['description'], '', ''))
-        image = FACULTY_IMAGES.get(o['faculty'], 'kampus-pk.jpg')
+        story = o.get('story')
+        if isinstance(story, dict) and any(story.get(k) for k in ('lead', 'project', 'career')):
+            pitch = story.get('lead') or o['description']
+            project = story.get('project', '')
+            career = story.get('career', '')
+        else:
+            pitch, project, career = PROGRAMME_STORIES.get(o['name'], (o['description'], '', ''))
+        dlinks = self.editorial_data()['discover']['links']
+        image = o.get('image') or FACULTY_IMAGES.get(o['faculty'], 'kampus-pk.jpg')
         title = {'I': 'Czego się nauczysz?', 'II': 'Rozwiń swój warsztat', 'PG': 'Czego możesz użyć w pracy?'}[o['degree']]
-        layout.addWidget(PhotoHero(title, pitch, image, [], 200, accent=o['color']))
-        layout.addWidget(image_credit(image))
+        layout.addWidget(PhotoHero(title, pitch, image, [], 200, accent=o['color'], client=self.client))
+        if image in IMAGES:
+            layout.addWidget(image_credit(image))
         panel, body = card(16)
         if project:
             body.addWidget(label('Przykład zadania', 16, NAVY, True))
@@ -291,7 +428,7 @@ class DiscoveryPages:
             value = integer.replace(',', '\u202f') + ',' + cents
             body.addWidget(chip(f'Czesne przykładowe · {value} zł / semestr'))
         body.addWidget(website('Oferta studiów podyplomowych PK' if o['degree'] == 'PG' else 'Sylabusy i plan studiów PK',
-                               PG_SOURCE if o['degree'] == 'PG' else SYLLABUS_URL))
+                               dlinks['pg_source'] if o['degree'] == 'PG' else dlinks['syllabus_url']))
         if o['illustrative']:
             body.addWidget(label('Przykładowy program studiów.', 12, MUTED))
         layout.addWidget(panel)
@@ -431,6 +568,7 @@ class DiscoveryPages:
         if o['portfolio_bonus']:
             required.addWidget(label('Wyróżnione portfolio podnosi P₂ do 100.', 13, MUTED))
         d.form.addWidget(evidence)
-        d.buttons.insertWidget(1, website('Oficjalne opłaty PK', FEES_URL))
+        fees_url = self.editorial_data()['discover']['links']['fees_url']
+        d.buttons.insertWidget(1, website('Oficjalne opłaty PK', fees_url))
         d.resize(770, 760)
         d.exec()

@@ -1,5 +1,12 @@
-"""Editorial programme profiles and official resources for prospective students."""
+"""Współdzielone treści redakcyjne: opisy kierunków, przewodnik po Krakowie, slajdy i linki uczelniane."""
+from functools import lru_cache
+import json
+from pathlib import Path
+
 from admissions.catalog_data import PG_SOURCE, POSTGRADUATE
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS_DIR = ROOT / 'assets'
 
 INFORMATOR_URL = 'https://pk.edu.pl/wp-content/uploads/informator_2027-8-1.pdf'
 SYLLABUS_URL = 'https://sylabus.pk.edu.pl/'
@@ -8,9 +15,10 @@ CAMPUS_URL = 'https://pk.edu.pl/politechnika/o-uczelni/nasze-kampusy/'
 CAMPUS_MAP = 'https://samorzad.pk.edu.pl/mapa/'
 FUTURELAB_URL = 'https://rekrutacja.pk.edu.pl/poradnik/gdzie-pasja-spotyka-przyszlosc-twoja-droga-do-sukcesu-na-politechnice-krakowskiej/'
 PK_HOME = 'https://pk.edu.pl/'
+LIBRARY_URL = 'https://www.biblos.pk.edu.pl/'
 
-# These are editorial examples of work in the field. The linked syllabus lists the
-# actual courses for a particular degree, study mode and cohort.
+# Przykładowe opisy redakcyjne zagadnień z danej dziedziny; pełną siatkę przedmiotów
+# dla konkretnego stopnia, trybu i rocznika określa podlinkowany sylabus.
 PROGRAMME_STORIES = {
     'Architektura': (
         'Jak zaprojektować dom, który daje światło zimą i cień latem? Na architekturze łączysz rysunek i pracę w pracowni projektowej z konstrukcją, historią miasta i technologią budowania.',
@@ -122,22 +130,23 @@ IMAGES = {
     'kampus-pk.jpg': ('Budynek główny PK • Politechnika Krakowska, CC0 1.0',
                       'https://commons.wikimedia.org/wiki/File:Budynek_siedziby_Politechniki_Krakowskiej.jpg'),
     'makieta.jpg': ('Makieta • THOR, CC BY 2.0',
-                   'https://commons.wikimedia.org/wiki/File:Architectural_Model_(4240901895).jpg'),
+                    'https://commons.wikimedia.org/wiki/File:Architectural_Model_(4240901895).jpg'),
     'laboratorium.jpg': ('Zdjęcie ilustracyjne • Alexander Bogatyrev, CC BY 4.0',
-                          'https://commons.wikimedia.org/wiki/File:Work_in_process.jpg'),
+                         'https://commons.wikimedia.org/wiki/File:Work_in_process.jpg'),
     'pracownia-komputerowa.jpg': ('Pracownia komputerowa • Mike1024, domena publiczna',
-                                 'https://commons.wikimedia.org/wiki/File:Computer_lab_showing_desktop_PCs_warwick.jpg'),
+                                  'https://commons.wikimedia.org/wiki/File:Computer_lab_showing_desktop_PCs_warwick.jpg'),
     'elektronika.jpg': ('Raspberry Pi 4 • Laserlicht, CC BY-SA 4.0',
-                       'https://commons.wikimedia.org/wiki/File:Raspberry_Pi_4_Model_B_-_Side.jpg'),
+                        'https://commons.wikimedia.org/wiki/File:Raspberry_Pi_4_Model_B_-_Side.jpg'),
     'most.jpg': ('Most Świętokrzyski • Ewa Dryjańska, CC BY-SA 3.0',
                  'https://commons.wikimedia.org/wiki/File:Most_Swietokrzyski.JPG'),
     'materialy.jpg': ('Perlit pod mikroskopem • Michelshock, domena publiczna',
                       'https://commons.wikimedia.org/wiki/File:Pearlite.jpg'),
     'energia.jpg': ('Elektrownia wiatrowa • Andrzej Dworaczek, CC BY 4.0',
-                     'https://commons.wikimedia.org/wiki/File:Wind_Power_Plant.jpg'),
+                    'https://commons.wikimedia.org/wiki/File:Wind_Power_Plant.jpg'),
     'robotyka.jpg': ('Ramię robota • Nenad Stojković (Shixart1985), CC BY 2.0',
                      'https://commons.wikimedia.org/wiki/File:Robot_arm_works_on_a_small_component_in_a_lab_setting.jpg'),
 }
+
 FACULTY_IMAGES = {
     'WA': 'makieta.jpg', 'WIiM': 'pracownia-komputerowa.jpg', 'WIEiK': 'elektronika.jpg',
     'WILiT': 'most.jpg', 'WIMiF': 'materialy.jpg', 'WIŚiE': 'energia.jpg',
@@ -159,3 +168,227 @@ DISCOVERY_CARDS = [
     ('Politechnika dla szkół', 'Zanim wybierzesz studia, sprawdź, co uczelnia przygotowała dla szkół i uczniów. Możesz poznać kierunki, zanim nadejdzie czas składania dokumentów.', 'Otwórz ofertę dla szkół', 'https://szkoly.pk.edu.pl/uczelnia-w-szkolach/'),
     ('80 lat Politechniki', 'Politechnika Krakowska świętowała 80-lecie w 2025 roku. Poznaj jej historię, sylwetki związanych z nią osób i jubileuszowe wydarzenia.', 'Poznaj historię uczelni', 'https://www.pk.edu.pl/index.php?Itemid=415&catid=2&id=5628%3Apolitechnika-krakowska-ma-80-lat-jubileusz-pelen-nauki-techniki-kultury-i-sztuki&lang=pl&option=com_content&view=article'),
 ]
+
+KRAKOW_TOURISM = 'https://www.krakow.pl/turystyka/264,glowna.html'
+KRAKOW_CITY_MAP = 'https://www.openstreetmap.org/#map=14/50.0564/19.9449'
+KRAKOW_PLACES = (
+    ('Stare Miasto i Kazimierz', (
+        ('rynek', 'Rynek Główny',
+         'Zacznij od Sukiennic i bazyliki Mariackiej. Pod płytą placu muzeum pokazuje ślady średniowiecznego Krakowa.',
+         'Rynek Podziemny', 'https://www.muzeumkrakowa.pl/oddzialy/rynek-podziemny'),
+        ('wawel', 'Wzgórze Wawelskie',
+         'Przejdź na dziedziniec Zamku Królewskiego, zajrzyj do katedry i zejdź w stronę Wisły.',
+         'Zwiedzanie Wawelu', 'https://wawel.krakow.pl/zwiedzanie'),
+        ('kazimierz', 'Kazimierz',
+         'Przejdź od ulicy Szerokiej i Starej Synagogi do placu Nowego. Po drodze zobaczysz dawne synagogi i podwórka.',
+         'Ulica Szeroka', 'https://www.krakow.pl/instcbi/11195,inst,4879,303,instcbi.html'),
+    )),
+    ('Nad wodą i z widokiem', (
+        ('bulwary', 'Bulwary Wiślane',
+         'Idź wzdłuż Wisły od Wawelu do kładki Bernatka. Na drugim brzegu możesz przedłużyć spacer przez Podgórze.',
+         'Kładka Bernatka', 'https://www.krakow.pl/instcbi/243325/inst/163501/2572/Kladka-Ojca-Bernatka.html'),
+        ('zakrzowek', 'Park Zakrzówek',
+         'Ścieżki nad dawnym kamieniołomem prowadzą do punktów widokowych na wapienne ściany i turkusowy zalew.',
+         'Park i kąpielisko', 'https://zis.krakow.pl/park-zakrzowek-akwen-z-kapieliskiem?parent=baza-obiektow-sportowych'),
+        ('kopiec', 'Kopiec Krakusa',
+         'Wejdź na kopiec w Podgórzu, żeby zobaczyć Stare Miasto i Wawel z południa.',
+         'Kopiec na mapie', 'https://www.openstreetmap.org/?mlat=50.0387&mlon=19.9589#map=17/50.0387/19.9589'),
+    )),
+)
+
+CAMPAIGN_SLIDE = ('kampania-studiuj-na-polibudzie.png', 'Kampania #StudiujNaPolibudzie',
+                  'Materiały kampanii Politechniki Krakowskiej')
+BASE_SLIDES = (
+    ('kampus-pk.jpg', 'Kampus przy ul. Warszawskiej', 'Politechnika Krakowska · CC0 1.0'),
+    ('krakow/panorama.jpg', 'Kraków nad Wisłą', ''),
+    ('robotyka.jpg', 'Robotyka w praktyce', 'Nenad Stojković · CC BY 2.0'),
+    ('krakow/zakrzowek.jpg', 'Zakrzówek', ''),
+)
+BRAND_COLORS = {'facebook': '#1861CA', 'instagram': '#99448B', 'spotify': '#137C47', 'youtube': '#C62430'}
+
+
+def assets_root():
+    try:
+        from portable import ROOT as PORTABLE_ROOT
+        return PORTABLE_ROOT / 'assets'
+    except ImportError:
+        return ASSETS_DIR
+
+
+@lru_cache(maxsize=1)
+def krakow_credits():
+    return json.loads((assets_root() / 'krakow' / 'credits.json').read_text(encoding='utf-8'))
+
+
+def dashboard_slides():
+    """Zwraca listę domyślnych slajdów karuzeli na pulpicie wraz z metadanymi autorstwa zdjęć."""
+    root = assets_root()
+    slides = (CAMPAIGN_SLIDE, *BASE_SLIDES) if (root / CAMPAIGN_SLIDE[0]).is_file() else BASE_SLIDES
+    credits = krakow_credits()
+    items = []
+    for path, title, credit in slides:
+        if path.startswith('krakow/'):
+            photo = credits[path.split('/')[1].removesuffix('.jpg')]
+            credit = f"{photo['author']} · {photo['license']}"
+        items.append({'path': path, 'title': title, 'credit': credit})
+    return items
+
+
+BUILTIN_ASSET_CATALOG = (
+    ('kampus-pk.jpg', 'Kampus przy ul. Warszawskiej', 'PK'),
+    ('krakow/panorama.jpg', 'Panorama Krakowa', 'Kraków'),
+    ('krakow/rynek.jpg', 'Rynek Główny', 'Kraków'),
+    ('krakow/wawel.jpg', 'Wzgórze Wawelskie', 'Kraków'),
+    ('krakow/kazimierz.jpg', 'Kazimierz', 'Kraków'),
+    ('krakow/bulwary.jpg', 'Bulwary Wiślane', 'Kraków'),
+    ('krakow/zakrzowek.jpg', 'Park Zakrzówek', 'Kraków'),
+    ('krakow/kopiec.jpg', 'Kopiec Krakusa', 'Kraków'),
+    ('makieta.jpg', 'Architektura — makieta', 'Wydziały'),
+    ('pracownia-komputerowa.jpg', 'Pracownia komputerowa', 'Wydziały'),
+    ('elektronika.jpg', 'Elektronika (Raspberry Pi)', 'Wydziały'),
+    ('most.jpg', 'Budownictwo — most', 'Wydziały'),
+    ('materialy.jpg', 'Inżynieria materiałowa', 'Wydziały'),
+    ('energia.jpg', 'Energetyka wiatrowa', 'Wydziały'),
+    ('laboratorium.jpg', 'Laboratorium chemiczne', 'Wydziały'),
+    ('robotyka.jpg', 'Robotyka i mechanika', 'Wydziały'),
+)
+
+
+def builtin_asset_items():
+    """Jedno źródło wbudowanych grafik PK i Krakowa (bez zależności od Django)."""
+    root = assets_root()
+    credits = krakow_credits()
+    items = []
+    if (root / CAMPAIGN_SLIDE[0]).is_file():
+        items.append({
+            'path': CAMPAIGN_SLIDE[0],
+            'label': CAMPAIGN_SLIDE[1],
+            'group': 'PK',
+            'credit': CAMPAIGN_SLIDE[2],
+            'url': '/assets/' + CAMPAIGN_SLIDE[0],
+        })
+    for rel, label, group in BUILTIN_ASSET_CATALOG:
+        if not (root / rel).is_file():
+            continue
+        credit = ''
+        if rel in IMAGES:
+            credit = IMAGES[rel][0]
+        elif rel.startswith('krakow/'):
+            slug = rel.split('/', 1)[1].removesuffix('.jpg')
+            meta = credits.get(slug)
+            if meta:
+                credit = f"{meta['author']} · {meta['license']}"
+        items.append({'path': rel, 'label': label, 'group': group, 'credit': credit, 'url': '/assets/' + rel})
+    return items
+
+
+def default_editorial_data():
+    """Domyślna struktura treści redakcyjnych współdzielona przez `admissions/editorial.py` i klienta desktopowego (bez Django)."""
+    from . import academic_staff, campus
+    from .catalog_data import FACULTIES
+
+    c_text, c_url = IMAGES['kampus-pk.jpg']
+    credits = krakow_credits()
+    pano = credits.get('panorama') or {}
+    pano_text = f"{pano.get('author', '')} · {pano.get('license', '')}".strip(' ·')
+    people = []
+    for index, row in enumerate(academic_staff.PROFILES):
+        ident, faculty, name, focus, course, program, semester, bio, exercise, themes, kind, work, quote = row
+        people.append({
+            'id': ident, 'faculty': faculty, 'name': name, 'focus': focus,
+            'course': course, 'program': program, 'degree': 'I', 'semester': semester,
+            'bio': bio, 'exercise': exercise, 'themes': list(themes),
+            'works': [{'kind': kind, 'title': work, 'illustrative': True}],
+            'quote': quote, 'avatar': index, 'photo': '', 'photo_url': '',
+            'illustrative': True, 'external_person_id': None,
+        })
+    return {
+        'discover': {
+            'hero': {
+                'title': 'Zaprojektuj swoją przyszłość na PK',
+                'subtitle': 'Sprawdź, co możesz tworzyć na studiach technicznych w Krakowie, poznaj kierunki oraz wykładowców i gdzie rozwijać własne projekty.',
+                'image': 'kampus-pk.jpg',
+                'credit_text': c_text,
+                'credit_url': c_url,
+            },
+            'links': {
+                'informator_url': INFORMATOR_URL,
+                'syllabus_url': SYLLABUS_URL,
+                'pg_source': PG_SOURCE,
+                'fees_url': FEES_URL,
+            },
+            'cards': [
+                {'title': t, 'description': d, 'action': a, 'url': u}
+                for t, d, a, u in DISCOVERY_CARDS
+            ],
+        },
+        'campus': {
+            'hero': {
+                'title': 'Życie studenckie na Politechnice Krakowskiej',
+                'subtitle': 'Kampusy w centrum Krakowa i w Czyżynach, koła naukowe, akademiki, stypendia oraz wyjazdy międzynarodowe.',
+                'image': 'kampus-pk.jpg',
+                'credit_text': c_text,
+                'credit_url': c_url,
+            },
+            'links': {'campus_url': CAMPUS_URL, 'campus_map': CAMPUS_MAP},
+            'cards': [
+                {'title': t, 'description': d, 'action': a, 'url': u}
+                for t, d, a, u in CAMPUS_CARDS
+            ],
+        },
+        'krakow': {
+            'hero': {
+                'title': 'Poznaj Kraków',
+                'subtitle': 'Od Rynku i Wawelu po spacery nad Wisłą i widok z Kopca Krakusa — miasto, w którym będziesz studiować.',
+                'image': 'krakow/panorama.jpg',
+                'credit_text': pano_text,
+                'credit_url': pano.get('source', ''),
+            },
+            'links': {'tourism_url': KRAKOW_TOURISM, 'city_map_url': KRAKOW_CITY_MAP},
+            'sections': [
+                {
+                    'title': section_title,
+                    'places': [
+                        {
+                            'slug': slug, 'image': f'krakow/{slug}.jpg',
+                            'title': title, 'description': desc, 'action': action, 'url': url,
+                            'credit_author': (credits.get(slug) or {}).get('author', ''),
+                            'credit_license': (credits.get(slug) or {}).get('license', ''),
+                            'credit_source': (credits.get(slug) or {}).get('source', ''),
+                            'credit_license_url': (credits.get(slug) or {}).get('license_url', ''),
+                        }
+                        for slug, title, desc, action, url in places
+                    ],
+                }
+                for section_title, places in KRAKOW_PLACES
+            ],
+        },
+        'slides': [
+            {'image': s['path'], 'path': s['path'], 'title': s['title'], 'credit': s.get('credit', ''), 'url': '/assets/' + s['path'].lstrip('/')}
+            for s in dashboard_slides()
+        ],
+        'links': {
+            'housing_url': campus.HOUSING_URL, 'housing_fees': campus.HOUSING_FEES,
+            'housing_map': campus.HOUSING_MAP, 'accounts': campus.ACCOUNTS,
+            'delta': campus.DELTA, 'adapciak': campus.ADAPCIAK, 'schedules': campus.SCHEDULES,
+            'library_url': LIBRARY_URL, 'podcast': campus.PODCAST,
+            'podcast_spotify': campus.PODCAST_SPOTIFY, 'facebook': campus.FACEBOOK,
+            'instagram': campus.INSTAGRAM, 'pk_media': campus.PK_MEDIA, 'radio': campus.RADIO,
+            'department_plans': dict(campus.DEPARTMENT_PLANS),
+        },
+        'programme_stories': {
+            name: {'lead': lead, 'project': project, 'career': career, 'image': ''}
+            for name, (lead, project, career) in PROGRAMME_STORIES.items()
+        },
+        'lecturers': {
+            'illustrative': True,
+            'faculties': [{'code': c, 'name': n, 'color': a} for c, n, a in FACULTIES],
+            'people': people,
+            'repository': {
+                'name': 'RAD-on / POL-on',
+                'url': academic_staff.RADON_URL,
+                'api_documentation': academic_staff.RADON_API_URL,
+                'synchronized': False,
+            },
+        },
+    }

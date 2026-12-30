@@ -1,4 +1,5 @@
--- Przykłady do omówienia na demonstracyjnej bazie projektu. Zapytania nie modyfikują danych.
+-- Przykłady normalizacji (1NF–6NF oraz BCNF) do omówienia na demonstracyjnej bazie projektu.
+-- Wszystkie zapytania uruchamiane są w transakcji tylko do odczytu i nie modyfikują danych.
 BEGIN READ ONLY;
 
 -- 1NF: ciąg wyników do prezentacji nie pozwala osobno ograniczyć poziomu, przedmiotu i wartości.
