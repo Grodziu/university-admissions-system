@@ -36,7 +36,7 @@ PRIVATE_PARTS = {
     'private', 'raporty-prywatne', 'sources', 'validation', 'runtime', 'results',
     'tmp', 'backups', 'dist', 'build', 'vendor', '__pycache__',
 }
-PRIVATE_NAMES = {'readme-marcin.md', 'uzasadnienia-i-dowody.md', 'local.json'}
+PRIVATE_NAMES = {'local.json'}
 
 
 def public_assets():

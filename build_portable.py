@@ -87,7 +87,6 @@ for distribution in importlib.metadata.distributions():
 archive = release / 'RekrutacjaPK-Windows-x64.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     for file in dest.rglob('*'):
-        if (file.is_file() and not {'runtime', 'results'} & set(file.relative_to(dest).parts)
-                and file.name not in {'README-Marcin.md', 'UZASADNIENIA-I-DOWODY.md'}):
+        if (file.is_file() and not {'runtime', 'results'} & set(file.relative_to(dest).parts)):
             z.write(file, file.relative_to(dest.parent))
 print('Pakiet przenośny:', archive)
