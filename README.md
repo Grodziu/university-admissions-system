@@ -1,5 +1,7 @@
 # System Rekrutacji na Studia — Rekrutacja PK
 
+> **Język / Language:** **Polski** · [English](README.en.md)
+
 Kompletny system informatyczny do prowadzenia rekrutacji na studia (I stopnia, II stopnia oraz podyplomowe) wraz z modułem zakwaterowania w domach studenckich, publikacją niemutowalnych list rankingowych i asynchronicznym audytem zdarzeń.
 
 ## Jak działa system

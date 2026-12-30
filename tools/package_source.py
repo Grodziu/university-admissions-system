@@ -20,7 +20,7 @@ PUBLIC_ASSETS = (
 TOP_FILES = (
     '.gitignore', '.dockerignore', '.env.tenant.example', '.github/workflows/ci.yml',
     'docker-compose.yml', 'docker-compose.tenant.yml',
-    'README.md', 'WYMAGANIA.md', 'THIRD-PARTY.md', 'requirements.txt',
+    'README.md', 'README.en.md', 'WYMAGANIA.md', 'THIRD-PARTY.md', 'requirements.txt',
     'requirements-lock.txt', 'start.py', 'portable.py', 'networking.py', 'backups.py',
     'manage.py', 'build_portable.py', 'Uruchom.bat',
 )
